@@ -1524,12 +1524,17 @@ function uploadImage_(req) {
 function getImage_(req) {
   const id = String(req.id || '');
   if (!/^[A-Za-z0-9_-]{10,}$/.test(id)) throw new Error('画像が見つかりません');
-  const hit = cacheGetBig_('img_' + id);
+  const key = 'img2_' + id;
+  const hit = cacheGetBig_(key);
   if (hit) return { data: hit };
   if (!isPhotoFile_(id)) throw new Error('画像が見つかりません');
-  const blob = DriveApp.getFileById(id).getBlob();
+  const file = DriveApp.getFileById(id);
+  // 大きい写真は、スマホで見るのにちょうどいい大きさ（幅1200）に縮めて送る
+  let blob = null;
+  if (file.getSize() > 250 * 1024) { try { blob = drivePreview_(id, 1200, 1); } catch (e) {} }
+  if (!blob || blob.getBytes().length >= file.getSize()) blob = file.getBlob();
   const data = 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
-  cachePutBig_('img_' + id, data, 21600);
+  cachePutBig_(key, data, 21600);
   return { data: data };
 }
 
@@ -1784,7 +1789,7 @@ function extractSheetImages_(ssId) {
 }
 
 /** Driveの縮小画像を使って、写真を小さくして保存（だめなら元のまま） */
-function drivePreview_(fileId, width) {
+function drivePreview_(fileId, width, tries) {
   const auth = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
   const fetchImg = url => {
     const r = UrlFetchApp.fetch(url, { headers: auth, muteHttpExceptions: true, followRedirects: true });
@@ -1793,7 +1798,8 @@ function drivePreview_(fileId, width) {
     return /^image\//.test(b.getContentType() || '') ? b : null;
   };
   // Drive が作る縮小画像（作られるまで少し待つことがある）
-  for (let i = 0; i < 3; i++) {
+  const n = tries || 3;
+  for (let i = 0; i < n; i++) {
     const meta = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?fields=thumbnailLink', { headers: auth, muteHttpExceptions: true });
     if (meta.getResponseCode() === 200) {
       const link = JSON.parse(meta.getContentText()).thumbnailLink;
@@ -1802,7 +1808,7 @@ function drivePreview_(fileId, width) {
         if (b) return b;
       }
     }
-    Utilities.sleep(1500);
+    if (i < n - 1) Utilities.sleep(1500);
   }
   return fetchImg('https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w' + width);
 }
@@ -1814,8 +1820,8 @@ function savePhotoBlob_(blob, baseName) {
   const orig = folder.createFile(blob.setName(baseName + '.' + ext));
   let id = orig.getId(), thumb = '';
   try {
-    if (orig.getSize() > 600 * 1024) {
-      const small = drivePreview_(id, 1600);
+    if (orig.getSize() > 250 * 1024) {
+      const small = drivePreview_(id, 1200);
       if (small && small.getBytes().length < orig.getSize()) {
         const f2 = folder.createFile(small.setName(baseName + '_s.jpg'));
         orig.setTrashed(true);
