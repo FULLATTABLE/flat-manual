@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>編集 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20261212b">
+<link rel="stylesheet" href="style.css?v=20261212c">
 </head>
 <body>
 <header class="bar">
@@ -126,9 +126,9 @@
   </div>
 </main>
 
-<script src="config.js?v=20261212b"></script>
-<script src="common.js?v=20261212b"></script>
-<script src="admin.js?v=20261212b"></script>
+<script src="config.js?v=20261212c"></script>
+<script src="common.js?v=20261212c"></script>
+<script src="admin.js?v=20261212c"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -141,7 +141,11 @@
   const markChanged = () => { changed = true; $('saveBtn').textContent = '途中保存 *'; };
   window.addEventListener('beforeunload', e => { if (changed) { e.preventDefault(); e.returnValue = ''; } });
 
-  FMA.requireLogin(load, [['getDraft', { id }], ['meta']]);
+  // 前回の中身ですぐ出す。裏で取った最新が違っていたら、まだ触っていなければ読み直す
+  FMA.requireLogin(load, [['getDraft', { id }], ['meta']], () => {
+    if (!changed) location.reload();
+    else FM.toast('ほかの場所で内容が更新されています。保存すると、この画面の内容で上書きされます', true);
+  });
 
   async function load(actor) {
     let meta = { stores: [], folders: [] };
@@ -165,6 +169,7 @@
     $('published').checked = m.status === 'published';
     isAdmin = actor.role === 'admin';
     renderReview();
+    drawSaveBar();
     if (m.driveFileId && !m.youtubeId) {
       $('driveLink').href = 'https://drive.google.com/file/d/' + encodeURIComponent(m.driveFileId) + '/view';
       $('driveNote').classList.remove('hidden');
@@ -232,7 +237,7 @@
     if (!window.confirm('管理者に公開を申請します。よろしいですか？')) return;
     try {
       await FMA.adminApi('requestPublish', { id: m.id });
-      m.status = 'review'; renderReview();
+      m.status = 'review'; renderReview(); drawSaveBar();
       FM.toast('申請しました。確認されたらLINEでお知らせします');
     } catch (e) { FM.toast(e.message, true); }
   }
@@ -245,7 +250,7 @@
     if (decision === 'reject' && !comment && !window.confirm('理由なしで差し戻しますか？')) return;
     try {
       const r = await FMA.adminApi('review', { id: m.id, decision, comment });
-      m.status = r.status; $('published').checked = r.status === 'published'; renderReview();
+      m.status = r.status; $('published').checked = r.status === 'published'; renderReview(); drawSaveBar();
       FM.toast(decision === 'publish' ? '公開しました' : '差し戻しました');
     } catch (e) { FM.toast(e.message, true); }
   }
@@ -544,6 +549,7 @@
       } });
       coverThumb = undefined;
       changed = false;
+      FM.forget(FM.preKey('getDraft', { id: m.id }));
       $('saveBtn').textContent = '途中保存';
       if (goBack === true) {
         FM.toast('保存しました。管理画面に戻ります');
@@ -553,11 +559,38 @@
       FM.toast('保存しました');
       $('hTitle').textContent = $('title').value.trim() || m.title;
       const fresh = await FMA.adminApi('getDraft', { id: r.id });
-      m.status = fresh.status; m.driveFileId = fresh.driveFileId; renderReview();
+      m.status = fresh.status; m.driveFileId = fresh.driveFileId; renderReview(); drawSaveBar();
       if (fresh.youtubeId !== ytBefore) location.reload();
       return true;
     } catch (e) { FM.toast(e.message, true); return false; }
     finally { btns.forEach(b => b.disabled = false); }
+  }
+  // 画面の下にいつも出ている「保存」「保存して公開」
+  function drawSaveBar() {
+    let bar = $('saveBar');
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'saveBar'; bar.className = 'save-bar';
+      document.body.appendChild(bar); document.body.classList.add('has-savebar');
+    }
+    const pub = m.status === 'published';
+    const canPub = isAdmin ? !pub && m.status !== 'processing' : (m.status === 'draft' || m.status === 'error');
+    bar.innerHTML = `<button id="sbSave">💾 保存</button>` +
+      (canPub ? `<button class="primary" id="sbPub">${isAdmin ? '保存して公開' : '保存して申請'}</button>` : '') +
+      (pub ? `<a class="btn" style="flex:1;text-align:center" href="view.html?id=${encodeURIComponent(m.id)}">👀 見る</a>` : '');
+    $('sbSave').onclick = () => save(false);
+    const go = $('sbPub');
+    if (go) go.onclick = async () => {
+      if (isAdmin) {
+        if (!window.confirm('保存して公開します。スタッフの一覧に出ます。よろしいですか？')) return;
+        $('published').checked = true;
+        await save(true);
+      } else {
+        if (!window.confirm('保存して、管理者に公開を申請します。よろしいですか？')) return;
+        if (!(await save(false))) return;
+        try { const r = await FMA.adminApi('requestPublish', { id: m.id }); m.status = r.status; renderReview(); drawSaveBar(); FM.toast('申請しました'); }
+        catch (e) { FM.toast(e.message, true); }
+      }
+    };
   }
   $('saveBtn').onclick = () => save(false);
   $('saveBackBtn').onclick = () => save(true);

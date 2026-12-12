@@ -426,7 +426,8 @@ function listManualsNow_(includeDrafts) {
     .filter(m => m.id && (includeDrafts || m.status === 'published'))
     .map(m => ({ id: String(m.id), title: m.title, youtubeId: m.youtubeId, status: m.status, updatedAt: m.updatedAt, note: m.note || '',
       store: normStore_(m.store), folder: String(m.folder || ''), tags: parseTags_(m.tags), author: String(m.author || ''),
-      type: String(m.type || 'video'), coverThumb: String(m.coverThumb || '') }))
+      type: String(m.type || 'video'), coverThumb: String(m.coverThumb || ''),
+      check: includeDrafts && m.status !== 'published' ? checksOf_(m.memo) : undefined }))
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
@@ -1872,6 +1873,17 @@ function editUrl_(id) {
   return pageUrl_('edit.html', id);
 }
 
+/** 公開前の中身を、スタッフと同じ画面で見る（下に「この内容で公開」） */
+function previewUrl_(id) {
+  return pageUrl_('view.html', id) + '&preview=1';
+}
+
+/** メモの「要確認：A / B」を取り出す */
+function checksOf_(memo) {
+  const m = /(?:^|\n)要確認：([^\n]*)/.exec(String(memo || ''));
+  return m ? m[1].split(' / ').map(x => x.trim()).filter(x => x).slice(0, 8) : [];
+}
+
 /** ボタン1つ付きのLINE。onlyIds が true なら ids の人だけ、false なら管理者＋ids */
 function pushButton_(text, label, uri, ids, onlyIds) {
   const msg = { type: 'template', altText: text.slice(0, 400), template: { type: 'buttons', text: text.slice(0, 160), actions: [{ type: 'uri', label: label, uri: uri }] } };
@@ -1899,7 +1911,7 @@ function requestPublish_(req, actor) {
   const row = readAll_('manuals').find(r => String(r.id) === String(m.id)) || {};
   saveManual_({ id: m.id, status: 'review', note: '公開の確認待ち（' + actor.name + '）', author: row.author || actor.name, authorId: row.authorId || actor.userId || '' });
   const text = '【FLAT マニュアル】' + actor.name + ' さんが「' + m.title + '」の公開を申請しました。' + (m.youtubeId || m.type === 'recipe' ? '' : '\n（YouTube未登録：動画はDriveにあります）');
-  pushButton_(text, '確認する', editUrl_(m.id), null, false);
+  pushButton_(text, '確認する', previewUrl_(m.id), null, false);
   return { status: 'review' };
 }
 
@@ -1930,7 +1942,8 @@ function notifyDone_(id, title, errorMsg, extraTo) {
   notifyAdmins_(text, {
     type: 'template', altText: text.slice(0, 400),
     template: { type: 'buttons', text: text.slice(0, 160),
-      actions: [{ type: 'uri', label: errorMsg ? '管理画面を開く' : '編集する', uri: errorMsg ? ADMIN_PAGE_URL : editUrl }] }
+      actions: errorMsg ? [{ type: 'uri', label: '管理画面を開く', uri: ADMIN_PAGE_URL }]
+        : [{ type: 'uri', label: '見て公開する', uri: previewUrl_(id) }, { type: 'uri', label: '編集する', uri: editUrl }] }
   }, extraTo ? [extraTo] : null);
 }
 

@@ -221,3 +221,27 @@ table.ingr td.note { color: var(--sub); font-size: 13px; }
 .store-checks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .store-checks .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; border: 1px solid var(--line); border-radius: 99px; padding: 4px 10px; background: #fff; }
 .store-checks .chk input { width: auto; margin: 0; }
+
+/* 公開前の確認バー（view.html?preview=1）と、編集画面の下の保存ボタン */
+.preview-bar, .save-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  background: #fffaf5; border-top: 2px solid var(--accent);
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  box-shadow: 0 -4px 14px rgba(0,0,0,.08);
+}
+.preview-bar .pv-row, .save-bar { display: flex; gap: 8px; align-items: center; }
+.preview-bar .pv-row + .pv-row { margin-top: 6px; }
+.preview-bar .pv-row > .btn, .preview-bar .pv-row > button, .save-bar > button { flex: 1; text-align: center; }
+.preview-bar .pv-st { font-size: 14px; font-weight: 600; }
+.preview-bar .pv-check { font-size: 13px; margin-bottom: 6px; max-height: 40vh; overflow: auto; }
+.preview-bar .pv-check summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.preview-bar .pv-check ul { margin: 4px 0 0; padding-left: 18px; }
+body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
+
+/* 管理画面「公開前」のカード */
+.pub-card { border: 1px solid var(--line); border-radius: 12px; background: var(--card); margin-bottom: 10px; overflow: hidden; }
+.pub-card > a.item { border: 0; margin: 0; border-radius: 0; }
+.pub-card .pub-check { font-size: 13px; color: #8a5a1f; background: #fff6e8; padding: 6px 12px; margin: 0; }
+.pub-card .pub-check li { margin-left: 16px; }
+.pub-card .pub-btns { display: flex; gap: 8px; padding: 8px 12px 10px; }
+.pub-card .pub-btns > * { flex: 1; text-align: center; }
