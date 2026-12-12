@@ -9,12 +9,15 @@
   // 管理パスワード、またはLINEのログイン（店舗責任者・管理者）で入る
   const actor = { role: '', name: '', store: '' };
   // extra：ログインの確認と一緒に取っておく呼び出し（1回の通信で済ませる）
-  async function requireLogin(onReady, extra) {
+  // onChange：裏で取った最新が前回と違ったときに呼ぶ（呼ばれたら FM.api がその最新を返す）
+  async function requireLogin(onReady, extra, onChange) {
     const box = document.getElementById('loginBox');
     const main = document.getElementById('adminMain');
+    const calls = [['ping']].concat(extra || []);
+    let warmed = null;
     const tryIt = async (silent) => {
       try {
-        if (extra && extra.length) { try { await FM.batch([['ping']].concat(extra)); } catch (e) {} }
+        if (!warmed && extra && extra.length) { try { await FM.batchSave(calls); } catch (e) {} }
         const a = await adminApi('ping');
         Object.assign(actor, a);
         box.classList.add('hidden');
@@ -22,6 +25,7 @@
         document.body.classList.toggle('is-editor', a.role !== 'admin');
         onReady(actor);
       } catch (e) {
+        warmed = null;
         box.classList.remove('hidden');
         main.classList.add('hidden');
         if (!silent) FM.toast(e.message, true);
@@ -31,8 +35,14 @@
     };
     document.getElementById('loginBtn').onclick = () => {
       FM.store.set('adminKey', document.getElementById('loginKey').value);
+      warmed = null;
       tryIt(false);
     };
+    // 前に開いたときの中身があれば、ログインの確認を待たずにすぐ出す（裏で最新にする）
+    if (getKey() || FM.LIFF_ID) {
+      warmed = await FM.warm(calls, rs => rs[0] && rs[0].ok, onChange || null);
+      if (warmed) return tryIt(true);
+    }
     if (getKey()) return tryIt(false);
     if (FM.LIFF_ID) {
       try { await FM.lineLogin(); return tryIt(true); }

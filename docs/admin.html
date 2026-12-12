@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>管理 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20261212b">
+<link rel="stylesheet" href="style.css?v=20261212c">
 </head>
 <body>
 <header class="bar">
@@ -27,7 +27,7 @@
     <nav class="tabbar" id="adminTabs">
       <button data-tab="new">＋ 新規作成</button>
       <button data-tab="list">マニュアル一覧<span class="n" id="nList"></span></button>
-      <button data-tab="review">申請中<span class="n" id="nReview"></span></button>
+      <button data-tab="review">公開前<span class="n" id="nReview"></span></button>
       <button data-tab="staff" class="admin-only">スタッフ<span class="n" id="nStaff"></span></button>
     </nav>
 
@@ -142,7 +142,7 @@
 
     <!-- 申請中 -->
     <section data-pane="review" class="hidden">
-      <p class="muted" style="margin:0 0 8px" id="reviewNote">公開の申請が来ているマニュアルです。開いて中身を確かめ、「確認して公開する」か「差し戻す」を押してください。</p>
+      <p class="muted" style="margin:0 0 8px" id="reviewNote">まだ公開していないマニュアル（下書き・申請中）です。「見てみる」でスタッフと同じ画面で確かめて、よければ「公開する」を押してください。</p>
       <div id="reviewList" class="list"><p class="muted">読み込み中…</p></div>
     </section>
 
@@ -162,9 +162,9 @@
   </div>
 </main>
 
-<script src="config.js?v=20261212b"></script>
-<script src="common.js?v=20261212b"></script>
-<script src="admin.js?v=20261212b"></script>
+<script src="config.js?v=20261212c"></script>
+<script src="common.js?v=20261212c"></script>
+<script src="admin.js?v=20261212c"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -185,12 +185,31 @@
           ${badge[m.status] || badge.draft}
         </a>`;
   let all = [];
+  // 公開前のカード：確認メモ＋「見てみる」「公開する（申請する）」
+  const pubHtml = m => {
+    const checks = m.check || [];
+    const canGo = m.status !== 'processing' && !(m.status === 'review' && !isAdmin);
+    const goLabel = isAdmin ? '公開する' : '公開を申請する';
+    return `<div class="pub-card" data-id="${FM.esc(m.id)}">
+      ${itemHtml(m)}
+      ${checks.length ? `<ul class="pub-check">${checks.map(c => '<li>' + FM.esc(c) + '</li>').join('')}</ul>` : ''}
+      <div class="pub-btns">
+        <a class="btn" href="view.html?id=${encodeURIComponent(m.id)}&preview=1">👀 見てみる</a>
+        ${canGo ? `<button class="primary" data-go="${FM.esc(m.id)}">${goLabel}</button>` : ''}
+      </div></div>`;
+  };
+  let prefetched = false;
   function renderLists() {
+    const rank0 = { review: 0, error: 1, draft: 2, processing: 3 };
+    const before = all.filter(m => m.status !== 'published')
+      .sort((a, b) => (rank0[a.status] ?? 5) - (rank0[b.status] ?? 5) || String(b.updatedAt).localeCompare(String(a.updatedAt)));
     const reviews = all.filter(m => m.status === 'review');
-    $('nReview').textContent = reviews.length || '';
+    $('nReview').textContent = before.length || '';
     $('nReview').classList.toggle('alert', reviews.length > 0);
     $('nList').textContent = all.length || '';
-    $('reviewList').innerHTML = reviews.length ? reviews.map(itemHtml).join('') : '<p class="muted">いま申請中のものはありません。</p>';
+    $('reviewList').innerHTML = before.length ? before.map(pubHtml).join('') : '<p class="muted">公開前のものはありません。</p>';
+    // 公開前のものは、開く前に裏で中身を取っておく（見てみる・編集がすぐ出る）
+    if (!prefetched && before.length) { prefetched = true; setTimeout(() => FM.prefetchManuals(before.filter(m => m.status !== 'processing').map(m => m.id), 'getDraft'), 1200); }
     // 一覧：作成中・エラー・下書き・公開中の順（申請中も含める）
     const words = $('aq').value.trim().toLowerCase().split(/\s+/).filter(w => w).map(w => w.replace(/^[#＃]/, ''));
     const st = $('aStatus').value, ff = $('aFolder').value;
@@ -220,6 +239,19 @@
       if (all.some(m => m.status === 'processing')) window._listTimer = setTimeout(loadList, 20000);
     } catch (e) { $('allList').innerHTML = `<p class="muted">${FM.esc(e.message)}</p>`; }
   }
+  $('reviewList').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-go]'); if (!b) return;
+    const m = all.find(x => x.id === b.dataset.go); if (!m) return;
+    if (!window.confirm(isAdmin ? '「' + m.title + '」を公開します。スタッフの一覧に出ます。よろしいですか？' : '「' + m.title + '」の公開を管理者に申請します。よろしいですか？')) return;
+    b.disabled = true;
+    try {
+      const r = isAdmin ? await FMA.adminApi('review', { id: m.id, decision: 'publish' }) : await FMA.adminApi('requestPublish', { id: m.id });
+      m.status = r.status; m.note = '';
+      FM.forget(FM.preKey('getDraft', { id: m.id }));
+      FM.toast(isAdmin ? '公開しました' : '申請しました');
+      renderLists();
+    } catch (err) { FM.toast(err.message, true); b.disabled = false; }
+  });
   $('aq').addEventListener('input', renderLists);
   $('aStatus').addEventListener('change', renderLists);
   $('aFolder').addEventListener('change', renderLists);
@@ -359,14 +391,14 @@
   FMA.requireLogin(async actor => {
     isAdmin = actor.role === 'admin';
     $('reviewNote').textContent = isAdmin
-      ? '公開の申請が来ているマニュアルです。開いて中身を確かめ、「確認して公開する」か「差し戻す」を押してください。'
-      : '公開を申請して、管理者の確認を待っているマニュアルです。';
+      ? 'まだ公開していないマニュアル（下書き・申請中）です。「見てみる」でスタッフと同じ画面で確かめて、よければ「公開する」を押してください。'
+      : 'まだ公開していないマニュアルです。「見てみる」で確かめて、よければ「公開を申請する」を押してください。';
     showTab(FM.store.get('adminTab', 'list'));
     await loadMeta(actor);
     loadList();
     if (actor.role === 'admin') loadStaff();
     else document.querySelector('header.bar h1').textContent = '管理（' + (actor.store || '') + ' ' + actor.name + '）';
-  }, [['meta'], ['listAll'], ['staffList']]);
+  }, [['meta'], ['listAll'], ['staffList']], () => { loadList(); if (isAdmin) loadStaff(); });
   $('logoutBtn').onclick = () => { FM.store.remove('adminKey'); location.reload(); };
 
   // 作り方の切り替え

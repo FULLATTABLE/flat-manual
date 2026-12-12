@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20261212b">
+<link rel="stylesheet" href="style.css?v=20261212c">
 </head>
 <body>
 <header class="bar">
@@ -69,11 +69,14 @@
   </div>
 </main>
 
-<script src="config.js?v=20261212b"></script>
-<script src="common.js?v=20261212b"></script>
+<script src="config.js?v=20261212c"></script>
+<script src="common.js?v=20261212c"></script>
 <script>
 (async function () {
   const id = FM.qs('id');
+  // 公開前の確認（preview=1）：下書きのまま、スタッフと同じ見た目で見る
+  const preview = FM.qs('preview') === '1';
+  const getAction = preview ? 'getDraft' : 'get';
   const sessionId = FM.uid();
   let manual, player, lang = 'ja';
   let staff = '', me;
@@ -83,8 +86,46 @@
   let quizScore, quizTotal;
   let lastT = null, lastStep = -1, lastSub = -2, dirty = false;
 
+  function showPreviewBar() {
+    const isAdmin = (me.editStores || []).indexOf('*') >= 0;
+    const st = manual.status;
+    const label = { draft: '下書き', review: '公開の確認待ち', published: '公開中', processing: '作成中', error: 'エラー' }[st] || st;
+    const checks = (/(?:^|\n)要確認：([^\n]*)/.exec(manual.memo || '') || [, ''])[1].split(' / ').filter(x => x.trim());
+    const bar = document.createElement('div');
+    bar.className = 'preview-bar';
+    const draw = () => {
+      const pub = manual.status === 'published';
+      bar.innerHTML = `
+        ${checks.length && !pub ? `<details class="pv-check"><summary>⚠️ 確認してほしいこと（${checks.length}）</summary><ul>${checks.map(c => '<li>' + FM.esc(c) + '</li>').join('')}</ul></details>` : ''}
+        <div class="pv-row">
+          <span class="pv-st">${pub ? '✅ 公開しました' : '👀 ' + FM.esc(label) + '（スタッフにはまだ見えません）'}</span>
+        </div>
+        <div class="pv-row">
+          <a class="btn" href="edit.html?id=${encodeURIComponent(id)}">✏️ 直す</a>
+          ${pub ? `<a class="btn" href="admin.html">管理画面へ</a>`
+            : isAdmin ? `<button class="primary" id="pvGo">この内容で公開</button>`
+            : st === 'review' ? '' : `<button class="primary" id="pvGo">公開を申請する</button>`}
+        </div>`;
+      const go = bar.querySelector('#pvGo');
+      if (go) go.onclick = async () => {
+        if (!isAdmin && !window.confirm('管理者に公開を申請します。よろしいですか？')) return;
+        go.disabled = true;
+        try {
+          const r = isAdmin ? await FM.api('review', { id, decision: 'publish' }) : await FM.api('requestPublish', { id });
+          manual.status = r.status;
+          FM.forget(FM.preKey('getDraft', { id }));
+          FM.toast(isAdmin ? '公開しました' : '申請しました');
+          draw();
+        } catch (e) { FM.toast(e.message, true); go.disabled = false; }
+      };
+    };
+    draw();
+    document.body.appendChild(bar);
+    document.body.classList.add('has-preview');
+  }
+
   function logNow(useBeacon) {
-    if (!manual) return;
+    if (!manual || preview) return;
     const params = Object.assign({ sessionId, manualId: id, staff }, track, { quizScore, quizTotal });
     if (useBeacon) FM.beacon('log', params);
     else FM.api('log', params).catch(() => {});
@@ -92,7 +133,7 @@
   }
 
   try {
-    me = await FM.ready(document.getElementById('gate'), [['get', { id }]]);
+    me = await FM.ready(document.getElementById('gate'), [[getAction, { id }]]);
   } catch (e) {
     document.getElementById('title').textContent = '開けませんでした';
     FM.toast(e.message, true);
@@ -102,7 +143,7 @@
   document.getElementById('content').classList.remove('hidden');
 
   try {
-    manual = await FM.api('get', { id });
+    manual = await FM.api(getAction, { id });
   } catch (e) {
     document.getElementById('title').textContent = '開けませんでした';
     FM.toast(e.message, true);
@@ -110,6 +151,11 @@
   }
   document.title = manual.title;
   document.getElementById('title').textContent = manual.title;
+  if (preview) {
+    showPreviewBar();
+    // 確認用なので「確認しました」（見た記録）は出さない
+    const cb = document.getElementById('confirmBtn'); if (cb && cb.parentElement) cb.parentElement.classList.add('hidden');
+  }
   document.getElementById('metaLine').innerHTML =
     `<span class="chip-store">${FM.esc(manual.store)}</span>` +
     (manual.folder ? `<span class="muted" style="font-size:13px">📁 ${FM.esc(manual.folder)}</span> ` : '') +

@@ -184,17 +184,43 @@
   }
 
   /** 裏で最新を取り、中身が変わっていたら控えを入れ替えて画面を出し直す */
-  async function refreshSnaps(calls, keys, old) {
+  /**
+   * 前回の控え（calls の返事が全部そろっているとき）を先に使えるようにして、その控えを返す。
+   * 裏で最新を取り、変わっていたら onChange()（なければページを読み直す）。控えがなければ null。
+   * isOk(返事の配列)：ログインが通っているか
+   */
+  async function warm(calls, isOk, onChange) {
+    const keys = calls.map(c => preKey(c[0], c[1]));
+    let snaps = [];
+    try { snaps = await Promise.all(keys.map(k => dbGet(k, 's'))); } catch (e) {}
+    if (!snaps.length || !snaps.every(x => x && x.ok) || !isOk(snaps)) return null;
+    keys.forEach((k, i) => { preloaded[k] = snaps[i]; });
+    if (LIFF_ID && !store.get('adminKey', '')) authReady = lineLogin().catch(() => {});
+    setTimeout(() => refreshSnaps(calls, keys, snaps, isOk, onChange), 0);
+    return snaps;
+  }
+  /** まとめて取り、控えにもしまう */
+  async function batchSave(calls) {
+    const res = await batch(calls);
+    res.forEach((r, i) => { if (r && r.ok) dbPut(preKey(calls[i][0], calls[i][1]), r, 's'); });
+    return res;
+  }
+
+  async function refreshSnaps(calls, keys, old, isOk, onChange) {
     try {
       const res = await rawApi('batch', { calls: calls.map(c => ({ action: c[0], params: c[1] || {} })) });
-      const me = res[0];
-      if (!me || !me.ok || !me.data || me.data.status !== 'ok') { await dbClear('s'); location.reload(); return; }
+      if (!isOk(res)) { await dbClear('s'); location.reload(); return; }
       let changed = false;
       res.forEach((r, i) => {
         if (!r || !r.ok) return;
         if (i > 0 && JSON.stringify(r) !== JSON.stringify(old[i])) changed = true;
         dbPut(keys[i], r, 's');
       });
+      if (changed && onChange) {
+        res.forEach((r, i) => { if (i > 0) preloaded[keys[i]] = r; });
+        onChange();
+        return;
+      }
       const last = Number(sessionStorage.getItem('fmRefreshed') || 0);
       if (changed && Date.now() - last > 15000) {
         sessionStorage.setItem('fmRefreshed', String(Date.now()));
@@ -204,17 +230,18 @@
   }
 
   /** 一覧に出ているマニュアルを、開く前に裏で取っておく（開いたときにすぐ出る） */
-  async function prefetchManuals(ids) {
+  async function prefetchManuals(ids, action) {
+    action = action || 'get';
     try {
       const todo = [];
       for (const id of ids) {
-        const k = preKey('get', { id });
+        const k = preKey(action, { id });
         if (!(await dbGet(k, 's'))) todo.push(id);
         if (todo.length >= 8) break;
       }
       if (!todo.length) return;
-      const res = await rawApi('batch', { calls: todo.map(id => ({ action: 'get', params: { id } })) });
-      res.forEach((r, i) => { if (r && r.ok) dbPut(preKey('get', { id: todo[i] }), r, 's'); });
+      const res = await rawApi('batch', { calls: todo.map(id => ({ action, params: { id } })) });
+      res.forEach((r, i) => { if (r && r.ok) dbPut(preKey(action, { id: todo[i] }), r, 's'); });
     } catch (e) {}
   }
 
@@ -223,12 +250,8 @@
     const calls = [['me']].concat(extra || []);
     const keys = calls.map(c => preKey(c[0], c[1]));
     // 前に開いたときの中身があれば、まずそれですぐ画面を出し、裏で最新を取りに行く
-    let snaps = [];
-    try { snaps = await Promise.all(keys.map(k => dbGet(k, 's'))); } catch (e) {}
-    if (snaps.length && snaps.every(x => x && x.ok) && snaps[0].data && snaps[0].data.status === 'ok') {
-      keys.forEach((k, i) => { preloaded[k] = snaps[i]; });
-      if (LIFF_ID && !store.get('adminKey', '')) authReady = lineLogin().catch(() => {});
-      setTimeout(() => refreshSnaps(calls, keys, snaps), 0);
+    const snaps = await warm(calls, rs => rs[0] && rs[0].ok && rs[0].data && rs[0].data.status === 'ok');
+    if (snaps) {
       const me0 = snaps[0].data;
       auth.mode = me0.mode;
       if (me0.mode === 'legacy') me0.name = store.get('staff', '');
@@ -237,7 +260,7 @@
     }
     if (LIFF_ID && !store.get('adminKey', '')) await lineLogin();
     if (extra && extra.length) {
-      try { const res = await batch(calls); res.forEach((r, i) => { if (r && r.ok) dbPut(keys[i], r, 's'); }); } catch (e) {}
+      try { await batchSave(calls); } catch (e) {}
     }
     const me = await api('me');
     auth.mode = me.mode;
@@ -395,5 +418,12 @@
     return out.slice(0, 3);
   }
 
-  window.FM = { prefetchManuals, storesOf, batch, thumbHtml, image, loadPhotos, resizeImage, scaleAmount, api, beacon, store, fmtTime, parseTime, esc, qs, uid, toast, loadYouTube, indexAt, ready, lineLogin, auth, tagsHtml, parseTags, LIFF_ID };
+  // 画面のファイルをスマホにしまっておく（2回目から速く開く）。使えない環境では何もしない
+  try {
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    }
+  } catch (e) {}
+
+  window.FM = { warm, batchSave, forget: k => { try { db().then(d => d && d.transaction('s', 'readwrite').objectStore('s').delete(k)); } catch (e) {} }, preKey, prefetchManuals, storesOf, batch, thumbHtml, image, loadPhotos, resizeImage, scaleAmount, api, beacon, store, fmtTime, parseTime, esc, qs, uid, toast, loadYouTube, indexAt, ready, lineLogin, auth, tagsHtml, parseTags, LIFF_ID };
 })();
