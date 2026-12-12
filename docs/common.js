@@ -333,8 +333,9 @@
   function flush() {
     timer = null;
     const items = queue; queue = [];
-    for (let i = 0; i < items.length; i += 6) {
-      const part = items.slice(i, i + 6);
+    // 2枚ずつ同時に取りに行く（1枚目が早く出る）
+    for (let i = 0; i < items.length; i += 2) {
+      const part = items.slice(i, i + 2);
       rawApi('images', { ids: part.map(x => x.id) }).then(map => {
         part.forEach(x => { const v = (map || {})[x.id]; if (v) { dbPut(x.id, v); x.ok(v); } else x.ng(new Error('写真がありません')); });
       }).catch(e => part.forEach(x => x.ng(e)));
