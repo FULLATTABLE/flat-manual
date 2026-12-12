@@ -35,7 +35,7 @@ function normRole_(v) {
 
 const SHEETS = {
   manuals: ['id', 'title', 'youtubeId', 'status', 'createdAt', 'updatedAt', 'memo', 'note', 'store', 'folder', 'tags', 'author', 'authorId', 'driveFileId',
-    'type', 'yieldQty', 'yieldUnit', 'body', 'cover', 'coverThumb'],
+    'type', 'yieldQty', 'yieldUnit', 'body', 'cover', 'coverThumb', 'srcPost', 'srcItem', 'srcUrl', 'srcAnnounced'],
   steps: ['manualId', 'idx', 'start'].concat(flatLang_(['title', 'desc'])).concat(['image']),
   ingredients: ['manualId', 'idx', 'grp', 'name', 'amount', 'unit', 'note'],
   subs: ['manualId', 'idx', 'start', 'end'].concat(LANGS.map(l => 'text_' + l)),
@@ -478,8 +478,16 @@ function saveManual_(m) {
       body: m.body !== undefined ? String(m.body).slice(0, 20000) : (base.body || ''),
       cover: m.cover !== undefined ? m.cover : (base.cover || ''),
       coverThumb: m.coverThumb !== undefined ? (/^data:image\/(jpeg|png|webp);base64,/.test(m.coverThumb) ? String(m.coverThumb).slice(0, 45000) : '') : (base.coverThumb || ''),
+      srcPost: m.srcPost !== undefined ? String(m.srcPost) : (base.srcPost || ''),
+      srcItem: m.srcItem !== undefined ? String(m.srcItem) : (base.srcItem || ''),
+      srcUrl: m.srcUrl !== undefined ? String(m.srcUrl) : (base.srcUrl || ''),
+      srcAnnounced: base.srcAnnounced || '',
       updatedAt: now
     });
+    // Talknoteから取り込んだレシピが初めて公開されたら、レシピ共有ノートへの投稿を頼む（Claudeが拾う）
+    if (rec.status === 'published' && rec.srcPost && !rec.srcAnnounced) {
+      try { writeTalknoteOutbox_('published', rec); rec.srcAnnounced = now; } catch (e) { console.warn('お知らせの依頼を書けませんでした: ' + e); }
+    }
     const row = rowFrom_('manuals', rec);
     if (rowIndex >= 0) sh.getRange(rowIndex + 2, 1, 1, row.length).setValues([row]);
     else sh.appendRow(row);
@@ -852,6 +860,140 @@ function deleteRowsWhere_(name, test) {
   const sh = sheet_(name);
   const rows = readAll_(name);
   for (let i = rows.length - 1; i >= 0; i--) if (test(rows[i])) sh.deleteRow(i + 2);
+}
+
+/* ========== Talknoteのレシピ投稿の取り込み ==========
+ * Claudeが「＃レシピ」の付いたTalknote投稿を見つけて、下書きのJSONと写真を
+ * ドライブの flat-manual_talknote/imports に置く。ここで10分ごとに見て、マニュアルの下書きにする。
+ * 公開されたら outbox に依頼を書き、Claudeがレシピ共有ノートへ投稿・元の投稿にコメントする。
+ * 最初に1回だけ、エディタで setupTalknoteImport を選んで「実行」する。
+ */
+function setupTalknoteImport() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'processTalknoteImports').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('processTalknoteImports').timeBased().everyMinutes(10).create();
+  ['imports', 'outbox', 'posted', 'done'].forEach(n => tnSub_(n));
+  ensureHeadersNow_();
+  console.log('10分ごとの取り込みを登録しました: ' + JSON.stringify(processTalknoteImports()));
+}
+
+function tnSub_(name) {
+  const parent = talknoteFolder_();
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+function processTalknoteImports() {
+  const props = PropertiesService.getScriptProperties();
+  const running = Number(props.getProperty('TN_IMPORT_RUNNING') || 0);
+  if (running && Date.now() - running < 6 * 60 * 1000) return { busy: true };
+  props.setProperty('TN_IMPORT_RUNNING', String(Date.now()));
+  const started = Date.now();
+  const out = { imported: [], updated: [], skipped: [], errors: [] };
+  try {
+    cleanupTalknoteOutbox_();
+    const imports = tnSub_('imports'), done = tnSub_('done');
+    const files = [];
+    const it = imports.getFiles();
+    while (it.hasNext()) { const f = it.next(); if (/^recipe_.*\.json$/.test(f.getName())) files.push(f); }
+    files.sort((a, b) => a.getDateCreated() - b.getDateCreated());
+    for (const f of files) {
+      if (Date.now() - started > 4 * 60 * 1000) break; // 残りは次の回に
+      try {
+        const r = importTalknoteRecipe_(f, imports);
+        out[r.kind].push(r.title);
+      } catch (e) {
+        out.errors.push(f.getName() + ': ' + e.message);
+        notifyAdmins_('【FLAT マニュアル】Talknoteのレシピを取り込めませんでした。\n' + f.getName() + '\n' + e.message);
+      }
+      try { f.moveTo(done); } catch (e) {}
+    }
+  } finally { props.deleteProperty('TN_IMPORT_RUNNING'); }
+  return out;
+}
+
+function importTalknoteRecipe_(file, folder) {
+  const d = JSON.parse(file.getBlob().getDataAsString('UTF-8'));
+  const postId = String(d.postId || ''), item = String(d.item || 1);
+  if (!postId || !d.title) throw new Error('postId か title がありません');
+  const existing = readAll_('manuals').find(r => String(r.srcPost) === postId && String(r.srcItem || '1') === item);
+  if (existing && d.mode !== 'update') return { kind: 'skipped', title: d.title };
+
+  // 写真：受け渡しフォルダから写真フォルダへ
+  const photoIds = {};
+  const want = [].concat((d.steps || []).map(s => s.photo), [d.cover]).filter(x => x);
+  want.forEach((name, k) => {
+    if (photoIds[name]) return;
+    const fit = folder.getFilesByName(name);
+    if (!fit.hasNext()) return;
+    const pf = fit.next();
+    photoIds[name] = savePhotoBlob_(pf.getBlob(), 'tn_' + postId + '_' + item + '_' + (k + 1)).id;
+    try { pf.setTrashed(true); } catch (e) {}
+  });
+  const coverId = photoIds[d.cover] || (d.steps || []).map(s => photoIds[s.photo]).find(x => x) || '';
+  const check = (d.check || []).filter(x => x);
+  const memo = ['Talknoteから取り込み：' + (d.postUrl || '') + (d.author ? '（' + d.author + '）' : '')]
+    .concat(check.length ? ['要確認：' + check.join(' / ')] : []).join('\n');
+  const m = {
+    id: existing ? existing.id : undefined,
+    type: 'recipe', title: String(d.title).slice(0, 100),
+    store: d.store || COMMON_STORE, folder: d.folder || '', tags: (d.tags || []).join(' '),
+    yieldQty: d.yieldQty === undefined ? '' : d.yieldQty, yieldUnit: d.yieldUnit || '',
+    body: d.body || '',
+    ingredients: (d.ingredients || []).map(g => ({ group: g.group || '', name: g.name || '', amount: g.amount === undefined ? '' : g.amount, unit: g.unit || '', note: g.note || '' })),
+    steps: (d.steps || []).map(s => ({ start: 0, title: { ja: s.title || '' }, desc: { ja: s.desc || '' }, image: photoIds[s.photo] || '' })),
+    quiz: (d.quiz || []).filter(q => q.question && (q.choices || []).length >= 2),
+    cover: coverId, coverThumb: coverId ? coverThumbOf_(coverId) : '',
+    memo: memo, author: d.author || '', srcPost: postId, srcItem: item, srcUrl: d.postUrl || '',
+    status: existing ? existing.status : 'draft',
+    note: existing ? 'Talknoteの更新を反映しました（要確認）' : (check.length ? 'Talknoteから取り込み・要確認あり' : 'Talknoteから取り込み')
+  };
+  // 書き換えのときは、もう使わない前の写真を片付ける
+  let oldImages = [];
+  if (existing) {
+    oldImages = readAll_('steps').filter(r => String(r.manualId) === String(existing.id)).map(r => String(r.image || '')).concat([String(existing.cover || '')]).filter(x => x);
+  }
+  const saved = saveManual_(m);
+  if (oldImages.length) {
+    const keep = Object.keys(photoIds).map(k => photoIds[k]);
+    const others = readAll_('steps').filter(r => String(r.manualId) !== String(saved.id)).map(r => String(r.image || ''));
+    oldImages.filter((x, i) => oldImages.indexOf(x) === i && keep.indexOf(x) < 0 && others.indexOf(x) < 0).forEach(fid => {
+      try { if (isPhotoFile_(fid)) DriveApp.getFileById(fid).setTrashed(true); } catch (e) {}
+    });
+  }
+  if (existing) {
+    pushButton_('【FLAT マニュアル】「' + m.title + '」をTalknoteの更新に合わせて書き換えました。内容を確認してください。', '確認する', editUrl_(saved.id), null, false);
+    if (existing.status === 'published') {
+      const rec = readAll_('manuals').find(r => String(r.id) === String(saved.id));
+      writeTalknoteOutbox_('updated', rec);
+    }
+    return { kind: 'updated', title: m.title };
+  }
+  notifyDone_(saved.id, m.title + '（Talknoteより）', '');
+  return { kind: 'imported', title: m.title };
+}
+
+/** Claudeへの依頼（レシピ共有ノートへの投稿など）を outbox に置く */
+function writeTalknoteOutbox_(kind, rec) {
+  const name = 'out_' + kind + '_' + rec.srcPost + '_' + (rec.srcItem || '1') + '_' + rec.id + '_' + Date.now() + '.json';
+  const body = {
+    kind: kind, manualId: rec.id, title: rec.title, store: normStore_(rec.store), folder: rec.folder || '',
+    viewUrl: pageUrl_('view.html', rec.id), srcUrl: rec.srcUrl || '', srcPost: String(rec.srcPost), srcItem: String(rec.srcItem || '1')
+  };
+  tnSub_('outbox').createFile(name, JSON.stringify(body), 'application/json');
+}
+
+/** Claudeが投稿を終えた依頼（posted に同じ名前の印がある）を片付ける */
+function cleanupTalknoteOutbox_() {
+  const outbox = tnSub_('outbox'), posted = tnSub_('posted');
+  const it = posted.getFiles();
+  while (it.hasNext()) {
+    const p = it.next();
+    const m = /^posted_(out_.+\.json)$/.exec(p.getName());
+    if (!m) continue;
+    const o = outbox.getFilesByName(m[1]);
+    while (o.hasNext()) { try { o.next().setTrashed(true); } catch (e) {} }
+    if (Date.now() - p.getDateCreated().getTime() > 7 * 86400000) { try { p.setTrashed(true); } catch (e) {} }
+  }
 }
 
 /** 通知の設定を確かめる用。エディタでこの関数を選んで「実行」すると、テストの通知が届く */
