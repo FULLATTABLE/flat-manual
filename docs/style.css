@@ -245,3 +245,10 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 .pub-card .pub-check li { margin-left: 16px; }
 .pub-card .pub-btns { display: flex; gap: 8px; padding: 8px 12px 10px; }
 .pub-card .pub-btns > * { flex: 1; text-align: center; }
+
+/* スタッフタブ：承認待ちの人 */
+.pend-box { background: #fff6e8; border: 2px solid #e8b97a; border-radius: 12px; padding: 10px 12px; margin-bottom: 14px; }
+.pend-box h3 { margin: 0 0 6px; font-size: 16px; color: #8a5a1f; }
+.pend-box .pend-row { background: #fff; border-radius: 10px; padding: 10px 12px; margin-top: 8px; border: 1px solid var(--line); }
+.pend-box .pend-btns { display: flex; gap: 8px; margin-top: 8px; }
+.pend-box .pend-btns > button { flex: 1; font-size: 16px; padding: 12px; }

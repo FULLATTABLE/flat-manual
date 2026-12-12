@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>管理 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20261212c">
+<link rel="stylesheet" href="style.css?v=20261212d">
 </head>
 <body>
 <header class="bar">
@@ -155,6 +155,7 @@
         <input type="text" id="newStaff" class="grow" placeholder="新しいスタッフの名前">
         <button id="addStaffBtn">追加</button>
       </div>
+      <input type="text" id="staffFind" placeholder="名前で探す" style="margin-bottom:8px">
       <div id="staffList"><p class="muted">読み込み中…</p></div>
     </div>
     <p class="muted admin-only"><button class="small" id="logoutBtn">この端末からパスワードを消す</button></p>
@@ -162,9 +163,9 @@
   </div>
 </main>
 
-<script src="config.js?v=20261212c"></script>
-<script src="common.js?v=20261212c"></script>
-<script src="admin.js?v=20261212c"></script>
+<script src="config.js?v=20261212d"></script>
+<script src="common.js?v=20261212d"></script>
+<script src="admin.js?v=20261212d"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -270,13 +271,29 @@
     const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab);
   });
 
+  let staffAll = [];
   function renderStaff(list) {
-    const pending = list.filter(s => s.active && s.linked && !s.approved).length;
+    staffAll = list;
+    const pendList = list.filter(s => s.active && s.linked && !s.approved);
+    const pending = pendList.length;
+    const w = ($('staffFind').value || '').replace(/[\s　]+/g, '');
+    const shown = list.filter(s => !(s.active && s.linked && !s.approved) && (!w || (s.name + (s.lineName || '')).replace(/[\s　]+/g, '').indexOf(w) >= 0));
     $('pendingBadge').textContent = '承認待ち ' + pending;
     $('pendingBadge').classList.toggle('hidden', !pending);
     $('nStaff').textContent = pending || '';
     $('nStaff').classList.toggle('alert', pending > 0);
-    $('staffList').innerHTML = list.length ? list.map(s => {
+    // 承認待ちの人は、いちばん上に大きなボタンで出す
+    const pendHtml = pendList.length ? `<div class="pend-box"><h3>🙋 承認待ち（${pending}人）</h3>` + pendList.map(s => `
+      <div class="edit-row pend-row" data-name="${FM.esc(s.name)}">
+        <div><strong style="font-size:17px">${FM.esc(s.name)}</strong> さん</div>
+        <div class="muted" style="font-size:13px">LINEの名前：${FM.esc(s.lineName || '不明')}${s.registeredAt ? '　' + FM.esc(String(s.registeredAt).slice(0, 10)) : ''}</div>
+        <div class="muted" style="font-size:12px">本人か、LINEの名前で確かめてから承認してください</div>
+        <div class="pend-btns">
+          <button class="primary" data-op="approve">✅ 承認する</button>
+          <button data-op="unlink">❌ 承認しない</button>
+        </div>
+      </div>`).join('') + '</div>' : '';
+    $('staffList').innerHTML = pendHtml + (!list.length ? '<p class="muted">まだいません</p>' : !shown.length ? '<p class="muted">見つかりませんでした</p>' : shown.map(s => {
       let status, btns = '';
       if (!s.active) { status = '<span class="badge draft">無効</span>'; btns = `<button class="small" data-op="enable">有効に戻す</button>`; }
       else if (s.linked && !s.approved) { status = '<span class="badge">承認待ち</span>'; btns = `<button class="small primary" data-op="approve">承認</button>`; }
@@ -297,20 +314,25 @@
         <div class="store-checks" title="店舗（3つまで）">${storeChecks}</div>
         <div class="row" style="margin-top:6px">${btns}</div>
       </div>`;
-    }).join('') : '<p class="muted">まだいません</p>';
+    }).join(''));
   }
+  $('staffFind').addEventListener('input', () => renderStaff(staffAll));
   async function loadStaff() {
     try { renderStaff(await FMA.adminApi('staffList')); }
     catch (e) { $('staffList').innerHTML = `<p class="muted">${FM.esc(e.message)}</p>`; }
   }
   const opLabel = { approve: '承認', disable: '無効に', enable: '有効に', unlink: 'LINE連携を外' };
+  const opConfirm = (name, op, pend) => pend && op === 'unlink'
+    ? `${name} さんを承認しません（LINEとのつながりを外します。本人がもう一度名前を選べば、また承認待ちになります）。よろしいですか？`
+    : `${name} さんを${opLabel[op]}します。よろしいですか？`;
   $('staffList').addEventListener('click', async e => {
     const b = e.target.closest('button[data-op]'); if (!b) return;
     const name = b.closest('.edit-row').dataset.name;
     const op = b.dataset.op;
-    if (op !== 'approve' && !window.confirm(`${name} さんを${opLabel[op]}します。よろしいですか？`)) return;
+    const pend = !!b.closest('.pend-row');
+    if (op !== 'approve' && !window.confirm(opConfirm(name, op, pend))) return;
     b.disabled = true;
-    try { renderStaff(await FMA.adminApi('staffUpdate', { name, op })); FM.toast('更新しました'); }
+    try { renderStaff(await FMA.adminApi('staffUpdate', { name, op })); FM.toast(op === 'approve' ? name + ' さんを承認しました' : '更新しました'); }
     catch (err) { FM.toast(err.message, true); b.disabled = false; }
   });
   $('staffList').addEventListener('change', async e => {
