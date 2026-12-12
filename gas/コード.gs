@@ -172,24 +172,25 @@ function escHtml_(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** 承認リンクを作る（7日間有効、1回だけ使える） */
-function makeApproveLink_(name) {
+/** 承認の合言葉を作る（7日間有効、1回だけ使える） */
+function makeApproveToken_(name) {
   const token = Utilities.getUuid().replace(/-/g, '');
   PropertiesService.getScriptProperties().setProperty('approve_' + token,
     JSON.stringify({ name: String(name), exp: Date.now() + 7 * 24 * 3600 * 1000 }));
-  return ScriptApp.getService().getUrl() + '?op=approve&t=' + token;
+  return token;
+}
+function makeApproveLink_(name) {
+  return ScriptApp.getService().getUrl() + '?op=approve&t=' + makeApproveToken_(name);
 }
 
-function approveFromLink_(token) {
-  if (!/^[0-9a-f]{32}$/.test(String(token || ''))) return htmlPage_('リンクが正しくありません', '');
+/** 合言葉で承認する。結果：ok / already / inactive / missing / used / expired / bad（info.name に名前） */
+function approveByToken_(token, info) {
+  if (!/^[0-9a-f]{32}$/.test(String(token || ''))) return 'bad';
   const props = PropertiesService.getScriptProperties();
   const raw = props.getProperty('approve_' + token);
-  if (!raw) return htmlPage_('このリンクは使えません', 'すでに使われたか、期限が切れています。管理画面から承認してください。<br><a href="' + ADMIN_PAGE_URL + '">管理画面を開く</a>');
-  const info = JSON.parse(raw);
-  if (Date.now() > info.exp) {
-    props.deleteProperty('approve_' + token);
-    return htmlPage_('期限が切れています', '管理画面から承認してください。<br><a href="' + ADMIN_PAGE_URL + '">管理画面を開く</a>');
-  }
+  if (!raw) return 'used';
+  Object.assign(info, JSON.parse(raw));
+  if (Date.now() > info.exp) { props.deleteProperty('approve_' + token); return 'expired'; }
   const result = withLock_(() => {
     const row = staffRows_().find(r => String(r.name) === info.name);
     if (!row || !row.lineUserId) return 'missing';
@@ -199,6 +200,22 @@ function approveFromLink_(token) {
     return 'ok';
   });
   props.deleteProperty('approve_' + token);
+  if (result === 'ok') {
+    // 本人にも「見られるようになりました」と知らせる
+    try {
+      const row = staffRows_().find(r => String(r.name) === info.name);
+      if (row && row.lineUserId) pushButton_('【FLAT マニュアル】承認されました！マニュアルが見られるようになりました。', 'マニュアルを開く', LIFF_BASE_URL, [String(row.lineUserId)], true);
+    } catch (e) {}
+  }
+  return result;
+}
+
+function approveFromLink_(token) {
+  const info = {};
+  const result = approveByToken_(token, info);
+  if (result === 'bad') return htmlPage_('リンクが正しくありません', '');
+  if (result === 'used') return htmlPage_('このリンクは使えません', 'すでに使われたか、期限が切れています。管理画面から承認してください。<br><a href="' + ADMIN_PAGE_URL + '">管理画面を開く</a>');
+  if (result === 'expired') return htmlPage_('期限が切れています', '管理画面から承認してください。<br><a href="' + ADMIN_PAGE_URL + '">管理画面を開く</a>');
   const name = escHtml_(info.name);
   if (result === 'ok') return htmlPage_('✅ 承認しました', name + ' さんがマニュアルを見られるようになりました。<br>この画面は閉じて大丈夫です。');
   if (result === 'already') return htmlPage_('承認済みです', name + ' さんはすでに承認されています。');
@@ -212,6 +229,11 @@ function doPost(e) {
     req = JSON.parse(e.postData.contents);
   } catch (err) {
     return json_({ ok: false, error: 'bad request' });
+  }
+  // LINE公式アカウントからの知らせ（Webhook）：通知の「承認する」ボタンなど
+  if (req && Array.isArray(req.events) && !req.action) {
+    try { handleLineWebhook_(req); } catch (err) { console.warn('LINE Webhook: ' + err); }
+    return json_({ ok: true });
   }
   try {
     staffMemo_ = null;
@@ -703,13 +725,63 @@ function register_(req) {
   });
 }
 
-/** 承認待ちの通知（「承認する」ボタン付き） */
+/* ========== LINE公式アカウントのWebhook ==========
+ * 通知の「✅ 承認する」ボタンを押すと、ブラウザを開かずにLINEの中で承認できる。
+ * GASではLINEの署名を確かめられないので、ボタンに入れた使い捨ての合言葉（7日間・1回だけ）と、
+ * 押した人が管理者かどうかで守る。 */
+function handleLineWebhook_(body) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('LINE_WEBHOOK_OK') !== '1') props.setProperty('LINE_WEBHOOK_OK', '1');
+  (body.events || []).forEach(ev => {
+    if (ev.type !== 'postback' || !ev.postback) return;
+    const p = {};
+    String(ev.postback.data || '').split('&').forEach(kv => { const i = kv.indexOf('='); if (i > 0) p[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
+    if (p.fm !== 'approve') return;
+    const uid = ev.source && ev.source.userId;
+    if (!isAdminUser_(uid)) { replyText_(ev.replyToken, '承認できるのは管理者だけです。'); return; }
+    const info = {};
+    const r = approveByToken_(p.t, info);
+    const name = info.name ? info.name + ' さん' : 'この人';
+    const msg = {
+      ok: '✅ ' + name + 'を承認しました。マニュアルが見られるようになりました。',
+      already: name + 'はもう承認されています。',
+      inactive: name + 'は「無効」になっているので承認できません。管理画面で確認してください。',
+      missing: name + 'の登録が見つかりません（LINE連携が外された可能性があります）。',
+      used: 'このボタンはもう使われています（ほかの管理者が承認したかもしれません）。',
+      expired: 'ボタンの期限（7日）が切れています。管理画面のスタッフタブから承認してください。',
+      bad: 'ボタンが正しくありません。'
+    }[r];
+    replyText_(ev.replyToken, msg);
+  });
+}
+
+function isAdminUser_(uid) {
+  if (!uid) return false;
+  const ids = String(prop_('NOTIFY_USER_IDS') || '').split(',').map(x => x.trim());
+  if (ids.indexOf(uid) >= 0) return true;
+  const row = staffRows_().find(r => String(r.lineUserId) === uid);
+  return !!(row && row.active === true && row.approved === true && normRole_(row.role) === 'admin');
+}
+
+function replyText_(replyToken, text) {
+  const token = prop_('LINE_MESSAGING_TOKEN');
+  if (!token || !replyToken) return;
+  UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
+    method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + token },
+    payload: JSON.stringify({ replyToken: replyToken, messages: [{ type: 'text', text: text }] }), muteHttpExceptions: true
+  });
+}
+
+/** 承認待ちの通知（「承認する」ボタン付き。Webhookがつながっていれば、ブラウザを開かずに承認できる） */
 function notifyApproval_(name, lineName) {
-  let link = '';
-  try { link = makeApproveLink_(name); } catch (e) { console.warn('承認リンクを作れませんでした: ' + e); }
+  let token = '';
+  try { token = makeApproveToken_(name); } catch (e) { console.warn('承認の合言葉を作れませんでした: ' + e); }
   const text = name + ' さん（LINEの名前：' + (lineName || '不明') + '）が承認を求めています。';
   const actions = [];
-  if (link) actions.push({ type: 'uri', label: '承認する', uri: link });
+  if (token) {
+    if (prop_('LINE_WEBHOOK_OK') === '1') actions.push({ type: 'postback', label: '✅ 承認する', data: 'fm=approve&t=' + token, displayText: name + ' さんを承認する' });
+    else actions.push({ type: 'uri', label: '承認する', uri: ScriptApp.getService().getUrl() + '?op=approve&t=' + token });
+  }
   actions.push({ type: 'uri', label: '管理画面を開く', uri: ADMIN_PAGE_URL });
   return notifyAdmins_('【FLAT マニュアル】\n' + text + '\n\n管理画面\n' + ADMIN_PAGE_URL, {
     type: 'template',
@@ -1049,7 +1121,10 @@ function staffUpdate_(req) {
     const sh = sheet_('staff');
     const h = SHEETS.staff;
     const set = (k, v) => sh.getRange(row._row, h.indexOf(k) + 1).setValue(v);
-    if (req.op === 'approve') set('approved', true);
+    if (req.op === 'approve') {
+      set('approved', true);
+      try { if (row.lineUserId && row.approved !== true) pushButton_('【FLAT マニュアル】承認されました！マニュアルが見られるようになりました。', 'マニュアルを開く', LIFF_BASE_URL, [String(row.lineUserId)], true); } catch (e) {}
+    }
     else if (req.op === 'disable') set('active', false);
     else if (req.op === 'enable') set('active', true);
     else if (req.op === 'unlink') { set('lineUserId', ''); set('lineName', ''); set('approved', false); set('registeredAt', ''); }
