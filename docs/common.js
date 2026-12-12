@@ -18,6 +18,8 @@
 
   const LIFF_ID = (window.FLAT_MANUAL_CONFIG || {}).LIFF_ID || '';
   const auth = { idToken: '', mode: '' };
+  // 画面を先に出してから裏でLINEログインするとき、通信はログインが済むまで待つ
+  let authReady = Promise.resolve();
 
   // GASへの問い合わせ。Content-Type を付けない（text/plain）ので事前確認が要らない
   // まとめて先に取っておいた返事（同じ呼び出しが来たら、通信せずにこれを使う）
@@ -54,6 +56,7 @@
   }
 
   async function rawApi(action, params) {
+    await authReady;
     const extra = {};
     if (auth.idToken) extra.idToken = auth.idToken;
     const adminKey = store.get('adminKey', '');
@@ -180,10 +183,62 @@
     return true;
   }
 
+  /** 裏で最新を取り、中身が変わっていたら控えを入れ替えて画面を出し直す */
+  async function refreshSnaps(calls, keys, old) {
+    try {
+      const res = await rawApi('batch', { calls: calls.map(c => ({ action: c[0], params: c[1] || {} })) });
+      const me = res[0];
+      if (!me || !me.ok || !me.data || me.data.status !== 'ok') { await dbClear('s'); location.reload(); return; }
+      let changed = false;
+      res.forEach((r, i) => {
+        if (!r || !r.ok) return;
+        if (i > 0 && JSON.stringify(r) !== JSON.stringify(old[i])) changed = true;
+        dbPut(keys[i], r, 's');
+      });
+      const last = Number(sessionStorage.getItem('fmRefreshed') || 0);
+      if (changed && Date.now() - last > 15000) {
+        sessionStorage.setItem('fmRefreshed', String(Date.now()));
+        location.reload();
+      }
+    } catch (e) {}
+  }
+
+  /** 一覧に出ているマニュアルを、開く前に裏で取っておく（開いたときにすぐ出る） */
+  async function prefetchManuals(ids) {
+    try {
+      const todo = [];
+      for (const id of ids) {
+        const k = preKey('get', { id });
+        if (!(await dbGet(k, 's'))) todo.push(id);
+        if (todo.length >= 8) break;
+      }
+      if (!todo.length) return;
+      const res = await rawApi('batch', { calls: todo.map(id => ({ action: 'get', params: { id } })) });
+      res.forEach((r, i) => { if (r && r.ok) dbPut(preKey('get', { id: todo[i] }), r, 's'); });
+    } catch (e) {}
+  }
+
   // extra：ログインの確認と一緒に取っておく呼び出し（例 [['list'], ['meta']]）
   async function ready(gateEl, extra) {
+    const calls = [['me']].concat(extra || []);
+    const keys = calls.map(c => preKey(c[0], c[1]));
+    // 前に開いたときの中身があれば、まずそれですぐ画面を出し、裏で最新を取りに行く
+    let snaps = [];
+    try { snaps = await Promise.all(keys.map(k => dbGet(k, 's'))); } catch (e) {}
+    if (snaps.length && snaps.every(x => x && x.ok) && snaps[0].data && snaps[0].data.status === 'ok') {
+      keys.forEach((k, i) => { preloaded[k] = snaps[i]; });
+      if (LIFF_ID && !store.get('adminKey', '')) authReady = lineLogin().catch(() => {});
+      setTimeout(() => refreshSnaps(calls, keys, snaps), 0);
+      const me0 = snaps[0].data;
+      auth.mode = me0.mode;
+      if (me0.mode === 'legacy') me0.name = store.get('staff', '');
+      delete preloaded[keys[0]];
+      return me0;
+    }
     if (LIFF_ID && !store.get('adminKey', '')) await lineLogin();
-    if (extra && extra.length) { try { await batch([['me']].concat(extra)); } catch (e) {} }
+    if (extra && extra.length) {
+      try { const res = await batch(calls); res.forEach((r, i) => { if (r && r.ok) dbPut(keys[i], r, 's'); }); } catch (e) {}
+    }
     const me = await api('me');
     auth.mode = me.mode;
     if (me.status === 'ok') {
@@ -245,24 +300,34 @@
   function db() {
     if (!dbP) dbP = new Promise(resolve => {
       try {
-        const r = indexedDB.open('flatManualPhotos', 1);
-        r.onupgradeneeded = () => r.result.createObjectStore('p');
+        const r = indexedDB.open('flatManualPhotos', 2);
+        r.onupgradeneeded = () => {
+          const d = r.result;
+          if (!d.objectStoreNames.contains('p')) d.createObjectStore('p');
+          if (!d.objectStoreNames.contains('s')) d.createObjectStore('s'); // 画面の中身の控え
+        };
         r.onsuccess = () => resolve(r.result);
         r.onerror = () => resolve(null);
       } catch (e) { resolve(null); }
     });
     return dbP;
   }
-  async function dbGet(id) {
+  async function dbGet(id, st) {
+    st = st || 'p';
     const d = await db(); if (!d) return '';
     return new Promise(resolve => {
-      try { const q = d.transaction('p').objectStore('p').get(id); q.onsuccess = () => resolve(q.result || ''); q.onerror = () => resolve(''); }
+      try { const q = d.transaction(st).objectStore(st).get(id); q.onsuccess = () => resolve(q.result || ''); q.onerror = () => resolve(''); }
       catch (e) { resolve(''); }
     });
   }
-  async function dbPut(id, v) {
+  async function dbPut(id, v, st) {
+    st = st || 'p';
     const d = await db(); if (!d || !v) return;
-    try { d.transaction('p', 'readwrite').objectStore('p').put(v, id); } catch (e) {}
+    try { d.transaction(st, 'readwrite').objectStore(st).put(v, id); } catch (e) {}
+  }
+  async function dbClear(st) {
+    const d = await db(); if (!d) return;
+    try { d.transaction(st, 'readwrite').objectStore(st).clear(); } catch (e) {}
   }
   let queue = [], timer = null;
   function flush() {
@@ -329,5 +394,5 @@
     return out.slice(0, 3);
   }
 
-  window.FM = { storesOf, batch, thumbHtml, image, loadPhotos, resizeImage, scaleAmount, api, beacon, store, fmtTime, parseTime, esc, qs, uid, toast, loadYouTube, indexAt, ready, lineLogin, auth, tagsHtml, parseTags, LIFF_ID };
+  window.FM = { prefetchManuals, storesOf, batch, thumbHtml, image, loadPhotos, resizeImage, scaleAmount, api, beacon, store, fmtTime, parseTime, esc, qs, uid, toast, loadYouTube, indexAt, ready, lineLogin, auth, tagsHtml, parseTags, LIFF_ID };
 })();

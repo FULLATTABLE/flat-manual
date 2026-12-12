@@ -405,7 +405,23 @@ function withLock_(fn) {
 
 /* ========== マニュアル ========== */
 
+/* マニュアルの読み出しは、変更があるまでキャッシュに持っておく（保存・削除で版を上げる） */
+function manualsVer_() { return PropertiesService.getScriptProperties().getProperty('MANUALS_VER') || '0'; }
+function bumpManualsVer_() { PropertiesService.getScriptProperties().setProperty('MANUALS_VER', String(Date.now())); }
+function cached_(key, fn) {
+  const k = key + '_' + manualsVer_();
+  const hit = cacheGetBig_(k);
+  if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+  const v = fn();
+  cachePutBig_(k, JSON.stringify(v), 600);
+  return v;
+}
+
 function listManuals_(includeDrafts) {
+  return cached_('list' + (includeDrafts ? 'All' : ''), () => listManualsNow_(includeDrafts));
+}
+
+function listManualsNow_(includeDrafts) {
   return readAll_('manuals')
     .filter(m => m.id && (includeDrafts || m.status === 'published'))
     .map(m => ({ id: String(m.id), title: m.title, youtubeId: m.youtubeId, status: m.status, updatedAt: m.updatedAt, note: m.note || '',
@@ -415,6 +431,11 @@ function listManuals_(includeDrafts) {
 }
 
 function getManual_(id, includeDrafts) {
+  if (includeDrafts) return getManualNow_(id, true); // 編集用はいつも最新
+  return cached_('get_' + String(id).replace(/[^A-Za-z0-9_-]/g, ''), () => getManualNow_(id, false));
+}
+
+function getManualNow_(id, includeDrafts) {
   const m = readAll_('manuals').find(r => String(r.id) === String(id));
   if (!m) throw new Error('マニュアルが見つかりません');
   if (!includeDrafts && m.status !== 'published') throw new Error('このマニュアルはまだ公開されていません');
@@ -517,12 +538,14 @@ function saveManual_(m) {
     if (m.quiz) replaceRows_('quiz', id, m.quiz.map((q, i) => ({
       idx: i, question: q.question, choices: (q.choices || []).join(' | '), answer: q.answer
     })));
+    bumpManualsVer_(); // 書き終わってから版を上げる（古い中身がキャッシュに残らないように）
     return { id: id };
   });
 }
 
 function deleteManual_(id) {
   PropertiesService.getScriptProperties().deleteProperty('job_' + id);
+  bumpManualsVer_();
   return withLock_(() => {
     // レシピの写真はゴミ箱へ（ほかのマニュアルで使っていないものだけ）
     try {
