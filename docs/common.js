@@ -19,29 +19,72 @@
   const LIFF_ID = (window.FLAT_MANUAL_CONFIG || {}).LIFF_ID || '';
   const auth = { idToken: '', mode: '' };
 
-  // ホーム画面のアイコンなど、LINEの外（スマホのブラウザ）で開いたときは、LINEアプリの中で開き直してもらう。
-  // スマホのブラウザでのLINEログインは使わない（ログインが切れやすく、iPhoneでは戻ってこられないことがある）。
-  // パソコンと、管理パスワードを入れた端末はそのまま。
+  // ホーム画面のアイコンなど、LINEの外（ブラウザ）で開いたときの「アプリ」モード。
+  // 最初の1回だけLINEでログインしてもらい、その端末専用の合言葉（fms_…）をもらって保存する。
+  // 2回目からは合言葉で本人と分かるので、LINEを通さずにすぐ開く。管理パスワードを入れた端末はそのまま。
   const ua = navigator.userAgent || '';
-  const hopToLine = !!LIFF_ID && !/ Line\//i.test(ua) && /Android|iPhone|iPad|iPod/i.test(ua) &&
-    !new URLSearchParams(location.search).has('liff.state') && !(function () { try { return localStorage.getItem('flatManual.adminKey'); } catch (e) { return ''; } })();
-  if (hopToLine) {
+  const appMode = !!LIFF_ID && !/ Line\//i.test(ua) &&
+    !(function () { try { return localStorage.getItem('flatManual.adminKey'); } catch (e) { return ''; } })();
+  const SESSION_KEY = 'flatManual.session';
+  const getSession = () => { try { return localStorage.getItem(SESSION_KEY) || ''; } catch (e) { return ''; } };
+  const setSession = v => { try { v ? localStorage.setItem(SESSION_KEY, v) : localStorage.removeItem(SESSION_KEY); } catch (e) {} };
+  const cleanHref = () => {
+    const u = new URL(location.href);
+    ['code', 'state', 'liffClientId', 'liffRedirectUri', 'error', 'error_description'].forEach(k => u.searchParams.delete(k));
+    return u.toString();
+  };
+
+  /** 初めてのときの画面：「LINEでログイン」（最初の1回だけ） */
+  function showFirstLogin(onLogin) {
     const page = location.pathname.split('/').pop() || '';
     const liffUrl = 'https://liff.line.me/' + LIFF_ID + '/' + (page === 'index.html' ? '' : page) + location.search;
     const show = () => {
+      if (document.getElementById('hopLine')) return;
       const d = document.createElement('div');
       d.id = 'hopLine';
       d.innerHTML = `<div class="hop-box">
         <img src="icons/staff-192.png" alt="" width="96" height="96">
         <h1>FLAT マニュアル</h1>
-        <p>LINEアプリで開きます</p>
-        <a class="hop-btn" href="${liffUrl}">LINEで開く</a>
-        <p class="muted hop-note">ボタンを押すとLINEが開いて、いつものマニュアルが表示されます。<br>LINEが開かないときは、LINEアプリを最新にしてください。</p>
+        <p>はじめに、LINEでログインしてください<br>（この端末では最初の1回だけです）</p>
+        <button class="hop-btn" id="hopLogin">LINEでログイン</button>
+        <p class="muted hop-note">うまくいかないときは <a href="${liffUrl}">LINEアプリで開く</a></p>
       </div>`;
       document.body.appendChild(d);
+      document.getElementById('hopLogin').onclick = onLogin;
     };
     if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
   }
+
+  /** LINEで確かめた本人から、この端末の合言葉をもらう */
+  async function makeSession(idToken) {
+    const res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ action: 'session', idToken }), redirect: 'follow' });
+    const json = await res.json();
+    if (!json.ok) throw new Error(json.error || 'エラー');
+    return json.data.token;
+  }
+
+  async function appLogin() {
+    const s = getSession();
+    if (s) { auth.idToken = s; return true; }
+    await loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js');
+    await liff.init({ liffId: LIFF_ID });
+    if (new URLSearchParams(location.search).has('liff.state')) await new Promise(() => {});
+    if (!liff.isLoggedIn()) {
+      await new Promise(() => showFirstLogin(() => liff.login({ redirectUri: cleanHref() })));
+    }
+    try {
+      const token = await makeSession(liff.getIDToken() || '');
+      setSession(token);
+      auth.idToken = token;
+      if (location.href !== cleanHref()) history.replaceState(null, '', cleanHref());
+      return true;
+    } catch (e) {
+      // LINEのログインが古い：やり直してもらう
+      try { liff.logout(); } catch (er) {}
+      await new Promise(() => showFirstLogin(() => liff.login({ redirectUri: cleanHref() })));
+    }
+  }
+
   // 画面を先に出してから裏でLINEログインするとき、通信はログインが済むまで待つ
   let authReady = Promise.resolve();
 
@@ -70,6 +113,13 @@
   }
 
   async function handleAuth(msg) {
+    // アプリ（ホーム画面）で合言葉が使えなくなっていたら、捨ててログインからやり直す
+    if (msg.indexOf('AUTH:') === 0 && appMode) {
+      setSession('');
+      try { await dbClear('s'); } catch (e) {}
+      location.reload();
+      await new Promise(() => {});
+    }
     // LINEのログインが切れていたら、ログインし直す
     if (msg.indexOf('AUTH:') === 0 && window.liff && LIFF_ID) {
       try { liff.logout(); } catch (e) {}
@@ -199,7 +249,7 @@
   // LINEでログインしてIDトークンを持つ（LIFF_ID が無ければ何もしない）
   async function lineLogin() {
     if (!LIFF_ID) return false;
-    if (hopToLine) await new Promise(() => {}); // 「LINEで開く」を押してもらう
+    if (appMode) return appLogin();
 
     await loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js');
     await liff.init({ liffId: LIFF_ID });
