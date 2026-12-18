@@ -144,8 +144,10 @@ function ensureHeadersNow_() {
     const sh = ss.getSheetByName(name);
     if (!sh) return;
     const header = SHEETS[name];
-    if (sh.getLastColumn() < header.length) {
-      sh.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold');
+    // 見出しが足りない・空になっている列があれば書き直す（見出しがないと、その列の値が読めない）
+    const cur = sh.getRange(1, 1, 1, header.length).getValues()[0];
+    if (header.some((h, i) => String(cur[i] || '') !== h && !String(cur[i] || '').trim())) {
+      sh.getRange(1, 1, 1, header.length).setValues([header.map((h, i) => String(cur[i] || '').trim() ? cur[i] : h)]).setFontWeight('bold');
     }
   });
   try { staffDropdowns_(false); } catch (e) { console.warn('選択式にできませんでした: ' + e); }
@@ -868,6 +870,19 @@ function syncTalknoteCheck() {
 function normName_(s) { return String(s || '').replace(/[\s　]+/g, ''); }
 
 /** users: [{ user_id, name }]。Talknoteにいる人を追加し、いなくなった人を無効にする */
+/**
+ * 1回だけ手で実行する：staffシートの見出しを直し、いちばん新しいTalknoteのメンバー一覧でもう一度合わせる。
+ * Talknoteのメンバーなのに承認待ちになっていた人は承認され、Talknoteにいない人は無効になる。
+ */
+function repairStaffNow() {
+  ensureHeadersNow_();
+  PropertiesService.getScriptProperties().deleteProperty('TALKNOTE_LAST_FILE');
+  const r = syncTalknoteCheck();
+  console.log(JSON.stringify(r));
+  if (r && r.approved) console.log('承認した人（' + r.approved.length + '人）：' + r.approved.join('、'));
+  if (r && r.disabled) console.log('無効にした人：' + (r.disabled.join('、') || 'なし'));
+}
+
 function applyTalknoteMembers_(users) {
   const sh = sheet_('staff');
   const h = SHEETS.staff;
@@ -904,6 +919,9 @@ function applyTalknoteMembers_(users) {
   } else {
     gone.forEach(r => { sh.getRange(r._row, col('active')).setValue(false); out.disabled.push(String(r.name)); });
   }
+  // 2.5) Talknoteのメンバーなのに「承認待ち」になっている人は、承認する（Talknoteの人は承認なしで見られる決まり）
+  rows.filter(r => r.talknoteId && ids[String(r.talknoteId)] && r.active === true && r.lineUserId && r.approved !== true)
+    .forEach(r => { sh.getRange(r._row, col('approved')).setValue(true); (out.approved = out.approved || []).push(String(r.name)); });
   // 3) Talknoteで無効にした人が戻ってきたら、有効に戻す（管理画面で無効にした人は戻さない）
   const syncOff = JSON.parse(PropertiesService.getScriptProperties().getProperty('TALKNOTE_DISABLED') || '[]');
   const nowOff = syncOff.filter(id => !ids[id]).concat(out.held ? [] : gone.map(r => String(r.talknoteId)));
