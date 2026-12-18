@@ -1,0 +1,24 @@
+{
+ "name": "FLAT マニュアル",
+ "short_name": "FLATマニュアル",
+ "start_url": "index.html",
+ "scope": "./",
+ "display": "minimal-ui",
+ "background_color": "#ffffff",
+ "theme_color": "#0098d6",
+ "lang": "ja",
+ "icons": [
+  {
+   "src": "icons/staff-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any maskable"
+  },
+  {
+   "src": "icons/staff-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any maskable"
+  }
+ ]
+}

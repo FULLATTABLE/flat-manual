@@ -1,7 +1,7 @@
 /* FLATマニュアル：画面のファイル（HTML・JS・CSS・画像）をスマホにしまっておき、2回目からすぐ出す。
  * いつもしまってある分をまず返し、裏でネットから最新を取って入れ替える（次に開いたときに新しくなる）。
  * GAS（データ）やYouTubeは対象外。LINEのSDKだけは外のサイトでもしまう。 */
-const CACHE = 'fm-pages-v2';
+const CACHE = 'fm-pages-v3';
 const LIFF_SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
 
 self.addEventListener('install', e => { self.skipWaiting(); });
