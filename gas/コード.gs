@@ -528,8 +528,9 @@ function saveManual_(m) {
       srcAnnounced: base.srcAnnounced || '',
       updatedAt: now
     });
-    // Talknoteから取り込んだレシピが初めて公開されたら、レシピ共有ノートへの投稿を頼む（Claudeが拾う）
-    if (rec.status === 'published' && rec.srcPost && !rec.srcAnnounced) {
+    // マニュアルが初めて公開されたら、Talknoteの「FLATマニュアル図書館」への投稿を頼む（Claudeが拾う）
+    // Talknoteから取り込んだものは元の投稿にもリンクをコメントする。管理画面で作ったものは図書館への投稿だけ
+    if (rec.status === 'published' && base.status !== 'published' && !rec.srcAnnounced) {
       try { writeTalknoteOutbox_('published', rec); rec.srcAnnounced = now; } catch (e) { console.warn('お知らせの依頼を書けませんでした: ' + e); }
     }
     const row = rowFrom_('manuals', rec);
@@ -1070,10 +1071,12 @@ function importTalknoteRecipe_(file, folder) {
 
 /** Claudeへの依頼（レシピ共有ノートへの投稿など）を outbox に置く */
 function writeTalknoteOutbox_(kind, rec) {
-  const name = 'out_' + kind + '_' + rec.srcPost + '_' + (rec.srcItem || '1') + '_' + rec.id + '_' + Date.now() + '.json';
+  const src = rec.srcPost ? String(rec.srcPost) : 'app';
+  const name = 'out_' + kind + '_' + src + '_' + (rec.srcItem || '1') + '_' + rec.id + '_' + Date.now() + '.json';
   const body = {
     kind: kind, manualId: rec.id, title: rec.title, store: normStore_(rec.store), folder: rec.folder || '',
-    viewUrl: pageUrl_('view.html', rec.id), srcUrl: rec.srcUrl || '', srcPost: String(rec.srcPost), srcItem: String(rec.srcItem || '1')
+    type: rec.type === 'recipe' ? 'recipe' : 'video',
+    viewUrl: pageUrl_('view.html', rec.id), srcUrl: rec.srcUrl || '', srcPost: rec.srcPost ? String(rec.srcPost) : '', srcItem: String(rec.srcItem || '1')
   };
   tnSub_('outbox').createFile(name, JSON.stringify(body), 'application/json');
 }
