@@ -18,6 +18,30 @@
 
   const LIFF_ID = (window.FLAT_MANUAL_CONFIG || {}).LIFF_ID || '';
   const auth = { idToken: '', mode: '' };
+
+  // ホーム画面のアイコンなど、LINEの外（スマホのブラウザ）で開いたときは、LINEアプリの中で開き直してもらう。
+  // スマホのブラウザでのLINEログインは使わない（ログインが切れやすく、iPhoneでは戻ってこられないことがある）。
+  // パソコンと、管理パスワードを入れた端末はそのまま。
+  const ua = navigator.userAgent || '';
+  const hopToLine = !!LIFF_ID && !/ Line\//i.test(ua) && /Android|iPhone|iPad|iPod/i.test(ua) &&
+    !new URLSearchParams(location.search).has('liff.state') && !(function () { try { return localStorage.getItem('flatManual.adminKey'); } catch (e) { return ''; } })();
+  if (hopToLine) {
+    const page = location.pathname.split('/').pop() || '';
+    const liffUrl = 'https://liff.line.me/' + LIFF_ID + '/' + (page === 'index.html' ? '' : page) + location.search;
+    const show = () => {
+      const d = document.createElement('div');
+      d.id = 'hopLine';
+      d.innerHTML = `<div class="hop-box">
+        <img src="icons/staff-192.png" alt="" width="96" height="96">
+        <h1>FLAT マニュアル</h1>
+        <p>LINEアプリで開きます</p>
+        <a class="hop-btn" href="${liffUrl}">LINEで開く</a>
+        <p class="muted hop-note">ボタンを押すとLINEが開いて、いつものマニュアルが表示されます。<br>LINEが開かないときは、LINEアプリを最新にしてください。</p>
+      </div>`;
+      document.body.appendChild(d);
+    };
+    if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+  }
   // 画面を先に出してから裏でLINEログインするとき、通信はログインが済むまで待つ
   let authReady = Promise.resolve();
 
@@ -175,6 +199,8 @@
   // LINEでログインしてIDトークンを持つ（LIFF_ID が無ければ何もしない）
   async function lineLogin() {
     if (!LIFF_ID) return false;
+    if (hopToLine) await new Promise(() => {}); // 「LINEで開く」を押してもらう
+
     await loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js');
     await liff.init({ liffId: LIFF_ID });
     if (new URLSearchParams(location.search).has('liff.state')) await new Promise(() => {}); // LIFFが目的のページへ移動中
