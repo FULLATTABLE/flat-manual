@@ -258,5 +258,5 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 #hopLine .hop-box { text-align: center; max-width: 340px; }
 #hopLine img { border-radius: 22px; }
 #hopLine h1 { font-size: 22px; margin: 14px 0 4px; }
-#hopLine .hop-btn { display: block; margin: 20px 0 14px; padding: 16px; border-radius: 12px; background: #06c755; color: #fff; font-size: 18px; font-weight: 700; text-decoration: none; }
+#hopLine .hop-btn { display: block; width: 100%; border: 0; cursor: pointer; margin: 20px 0 14px; padding: 16px; border-radius: 12px; background: #06c755; color: #fff; font-size: 18px; font-weight: 700; text-decoration: none; }
 #hopLine .hop-note { font-size: 13px; line-height: 1.7; }

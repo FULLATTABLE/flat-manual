@@ -612,8 +612,41 @@ function lineEnabled_() {
 }
 
 /** LIFFのIDトークンをLINEに確認してもらう（結果は30分キャッシュ） */
+/* ========== ホーム画面のアプリ用のログイン（端末ごとの合言葉） ==========
+ * LINEの外（ホーム画面のアイコン）で開いたとき、最初の1回だけLINEでログインしてもらい、
+ * その端末専用の合言葉（fms_…）を渡す。以後はLINEのログインなしで本人と分かる。
+ * 合言葉そのものは保存せず、ハッシュだけをスクリプトプロパティに置く。
+ * 無効・連携解除・役割の変更は、毎回 staff シートで確かめるのですぐ効く。 */
+const SESSION_DAYS = 365;
+function sha256Hex_(s) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s))
+    .map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
+}
+function startSession_(req) {
+  if (!lineEnabled_()) throw new Error('LINEの設定がまだです');
+  if (/^fms_/.test(String(req.idToken || ''))) throw new Error('AUTH:LINEでログインしてください');
+  const who = verifyLine_(req.idToken);
+  const token = 'fms_' + Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty('sess_' + sha256Hex_(token),
+    JSON.stringify({ userId: who.userId, lineName: who.lineName, exp: Date.now() + SESSION_DAYS * 86400000 }));
+  return { token: token };
+}
+function verifySession_(token) {
+  const key = 'sess_' + sha256Hex_(token);
+  const raw = PropertiesService.getScriptProperties().getProperty(key);
+  if (!raw) throw new Error('AUTH:もう一度LINEでログインしてください');
+  const s = JSON.parse(raw);
+  if (Date.now() > s.exp) { PropertiesService.getScriptProperties().deleteProperty(key); throw new Error('AUTH:もう一度LINEでログインしてください'); }
+  return { userId: s.userId, lineName: s.lineName || '' };
+}
+function endSession_(req) {
+  if (/^fms_/.test(String(req.idToken || ''))) PropertiesService.getScriptProperties().deleteProperty('sess_' + sha256Hex_(req.idToken));
+  return { ok: true };
+}
+
 function verifyLine_(idToken) {
   if (!idToken) throw new Error('AUTH:LINEでログインしてください');
+  if (/^fms_/.test(String(idToken))) return verifySession_(idToken);
   const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, idToken)
     .map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
   const cache = CacheService.getScriptCache();
@@ -2074,6 +2107,8 @@ function translateManual_(req) {
 
 const PUBLIC_ACTIONS = {
   me: req => me_(req),
+  session: req => startSession_(req),
+  logout: req => endSession_(req),
   meta: req => { requireViewer_(req); return meta_(); },
   image: req => { requireViewer_(req); return getImage_(req); },
   images: req => { requireViewer_(req); return getImages_(req); },
