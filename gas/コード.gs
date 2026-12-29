@@ -38,7 +38,9 @@ const SHEETS = {
     'type', 'yieldQty', 'yieldUnit', 'body', 'cover', 'coverThumb', 'srcPost', 'srcItem', 'srcUrl', 'srcAnnounced', 'price'],
   steps: ['manualId', 'idx', 'start'].concat(flatLang_(['title', 'desc'])).concat(['image']),
   ingredients: ['manualId', 'idx', 'grp', 'name', 'amount', 'unit', 'note', 'matId'],
-  materials: ['id', 'name', 'cat', 'maker', 'vendor', 'unit', 'pack', 'price', 'altName', 'altQty', 'note', 'updatedAt', 'updatedBy'], // 仕入れ値（社外秘）
+  materials: ['id', 'name', 'cat', 'maker', 'vendor', 'unit', 'pack', 'price', 'altName', 'altQty', 'note', 'updatedAt', 'updatedBy',
+    'nextPrice', 'nextPack', 'nextDate', 'nextBy'],
+  priceInbox: ['id', 'at', 'from', 'subject', 'result', 'status', 'by'], // メールで届いた価格変更（確認待ち）。上の materials とともに 仕入れ値（社外秘）
   subs: ['manualId', 'idx', 'start', 'end'].concat(LANGS.map(l => 'text_' + l)),
   quiz: ['manualId', 'idx', 'question', 'choices', 'answer'],
   staff: ['name', 'active', 'lineUserId', 'lineName', 'approved', 'registeredAt', 'store', 'role', 'folderOrder', 'talknoteId'],
@@ -1412,7 +1414,7 @@ function fileStatus_(req) {
 
 /* ========== Gemini：下書きの生成 ========== */
 
-function callGemini_(parts, schemaHint) {
+function callGemini_(parts, schemaHint, resolution) {
   const model = prop_('GEMINI_MODEL') || DEFAULT_MODEL;
   const res = UrlFetchApp.fetch(GEMINI_BASE + '/v1beta/models/' + model + ':generateContent', {
     method: 'post',
@@ -1423,7 +1425,7 @@ function callGemini_(parts, schemaHint) {
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.3,
-        mediaResolution: 'MEDIA_RESOLUTION_LOW'
+        mediaResolution: resolution || 'MEDIA_RESOLUTION_LOW'
       }
     }),
     muteHttpExceptions: true
@@ -2158,6 +2160,10 @@ const ADMIN_ACTIONS = {
   materials: (req, a) => materialsList_(a),
   saveMaterial: (req, a) => saveMaterial_(req.material, a),
   importMaterials: (req, a) => { requireAdmin_(a); return importMaterials_(req.materials, a); },
+  readPrices: (req, a) => readPrices_(req),
+  applyPrices: (req, a) => { const r = applyPrices_(req.changes, a); if (req.inboxId) closePriceInbox_(req.inboxId, 'done', a); return r; },
+  closePriceInbox: (req, a) => closePriceInbox_(req.id, 'skipped', a),
+  cancelNextPrice: (req, a) => cancelNextPrice_(req.id, a),
   removeMaterial: (req, a) => { requireAdmin_(a); return removeMaterial_(req.id); },
   uploadImage: req => uploadImage_(req),
   sheetList: (req, a) => { requireAdmin_(a); return sheetList_(req); },

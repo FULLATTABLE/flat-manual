@@ -279,3 +279,10 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 .mat-list small { display: block; color: var(--sub); }
 .mat-list b { white-space: nowrap; font-size: 14px; }
 .mat-list b.none { color: var(--ng); }
+.mat-list small.next { color: var(--accent); }
+.price-row strong { overflow-wrap: anywhere; }
+.price-row > button { margin: 8px 0 0; text-align: left; }
+.price-row .warn { color: var(--ng); }
+.price-row [data-info] { font-size: 14px; margin-top: 6px; }
+.price-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 8px; font-size: 13px; color: var(--sub); }
+.price-in input { width: 100%; min-width: 0; font-size: 16px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font-family: inherit; }

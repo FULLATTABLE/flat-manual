@@ -11,7 +11,7 @@ const mock = gasMock(sheets, props);
 // 本番と同じ「前からあるシート」：matId と price の列がまだない
 sheets.ingredients = [['manualId', 'idx', 'grp', 'name', 'amount', 'unit', 'note'], ['old', 0, '', '小麦粉', '100', 'g', '']];
 const gas = new Function(...Object.keys(mock), read('gas/コード.gs') + '\n' + read('gas/原価.gs') +
-  '\nverifyLine_ = t => { if (!t) throw new Error("AUTH:なし"); return { userId: t, lineName: t }; }; return { doPost, SHEETS };')(...Object.values(mock));
+  '\nverifyLine_ = t => { if (!t) throw new Error("AUTH:なし"); return { userId: t, lineName: t }; }; return { doPost, SHEETS, ai: f => { callGemini_ = f; }, mail: f => { processPriceMails(); }, push: f => { pushButton_ = f; } };')(...Object.values(mock));
 const call = (action, p, who) => JSON.parse(gas.doPost({ postData: { contents: JSON.stringify(Object.assign({ action }, who || { key: 'k' }, p)) } }).text);
 const ok = (...a) => { const r = call(...a); assert(r.ok, r.error); return r.data; };
 const ng = (re, ...a) => { const r = call(...a); assert(!r.ok && re.test(r.error), JSON.stringify(r)); };
@@ -61,4 +61,47 @@ ng(/使っているので/, 'removeMaterial', { id: id('ハム') });
 // 古い画面から保存しても、材料とのつながりと売価は残る
 ok('save', { manual: { id: item, ingredients: [{ name: 'ハム', amount: '5', unit: '枚' }] } }, E);
 const after = ok('getDraft', { id: item }); assert.strictEqual(after.ingredients[0].matId, id('ハム')); assert.strictEqual(after.price, 200);
+
+// 仕入れ値の変更：読み取り → 確認 → 入れ替え
+let now = Date.parse('2026-12-29T03:00:00Z'); gasMock.now = () => now; // 日本時間 12:00
+const mats = () => ok('materials').items, m1 = n => mats().find(x => x.name === n);
+ng(/有料枠/, 'readPrices', { text: 'a' }); props.PRICE_READ_OK = 'yes';
+ng(/写真を選ぶか/, 'readPrices', {});
+ok('importMaterials', { materials: [{ name: 'ゆきの粉', vendor: 'A商店', unit: 'g', pack: 25000, price: 5000 }, { name: 'ゆきの粉 全粒粉', vendor: 'A商店', unit: 'g', pack: 25000, price: 6000 }] });
+let sent; gas.ai(p => { sent = p; return { vendor: 'A商店', date: '2027/1/1', taxIncluded: false, rows: [
+  { name: 'ゆきの粉 25kg', pack: '25000', unit: 'g', price: '5,250' }, { name: 'ハム', pct: '+10' }, { name: '見たことのない品', price: 10 }, { name: '小麦粉', perKg: 220, date: '2026-12-01' }] }; });
+const rd = ok('readPrices', { images: ['data:image/jpeg;base64,AAAA'] }, E);
+assert.strictEqual(sent[1].inlineData.data, 'AAAA'); assert(/2026-12-29/.test(sent[0].text));
+assert.strictEqual(rd.rows[0].matId, m1('ゆきの粉').id); assert(rd.rows[0].sure); assert.strictEqual(rd.rows[0].date, '2027-01-01');
+assert.strictEqual(rd.rows[2].matId, ''); assert.strictEqual(m1('ゆきの粉').price, 5000, '読み取っただけでは変わらない');
+const FMC = new Function('window', read('docs/cost.js') + ';return window.FMC')({});
+assert.strictEqual(FMC.propose(rd.rows[1], m1('ハム')).price, 1100); assert.strictEqual(FMC.propose(rd.rows[3], m1('小麦粉')).price, 2200);
+const ch = (n, price, date) => { const m = m1(n); return { id: m.id, price, pack: m.pack, date, oldPrice: m.price, oldPack: m.pack }; };
+assert.deepStrictEqual(ok('applyPrices', { changes: [ch('小麦粉', 2200, '2026-12-01'), ch('ゆきの粉', 5250, '2027-01-01')] }, E), { done: 1, reserved: 1 });
+assert(m1('小麦粉').note.endsWith('2026/12/29 12:00 2,000円/10,000g→2,200円/10,000g（お知らせ・2026/12/01から・editor1）'), m1('小麦粉').note);
+assert.strictEqual(m1('ゆきの粉').price, 5000); assert.strictEqual(m1('ゆきの粉').nextDate, '2027-01-01');
+now = Date.parse('2026-12-31T14:59:00Z'); assert.strictEqual(m1('ゆきの粉').price, 5000);
+now = Date.parse('2026-12-31T15:00:00Z'); assert.strictEqual(m1('ゆきの粉').price, 5250, '日本時間の1月1日に切り替わる');
+assert(/5,000円.*5,250円.*2027\/01\/01から/.test(m1('ゆきの粉').note)); assert.strictEqual(m1('ゆきの粉').nextDate, '');
+// 片方でも食い違えば、何も書かない
+const stale = ch('ハム', 1200); stale.oldPrice = 999;
+ng(/先に変えました/, 'applyPrices', { changes: [ch('小麦粉', 2500), stale] }); assert.strictEqual(m1('小麦粉').price, 2200);
+ng(/2回/, 'applyPrices', { changes: [ch('ハム', 1200), ch('ハム', 1300)] }); ng(/正しくありません/, 'applyPrices', { changes: [ch('ハム', 0)] });
+ok('applyPrices', { changes: [ch('ハム', 1200, '2027-03-01')] }); assert.strictEqual(ok('cancelNextPrice', { id: m1('ハム').id }).nextDate, '');
+// 手入力・取り込みでも記録が残り、取り込みで消えない
+ok('saveMaterial', { material: { ...m1('ハム'), price: 1100, note: 'メモ' } }); assert(/^メモ\n.*1,000円.*1,100円.*手入力/.test(m1('ハム').note));
+ok('importMaterials', { materials: [{ name: 'ハム', unit: 'g', pack: 500, price: 1300, note: '新メモ' }] }); assert.strictEqual(m1('ハム').note.split('\n').length, 3);
+ok('saveMaterial', { material: m1('ハム') }); assert.strictEqual(m1('ハム').note.split('\n').length, 3, '金額が同じなら足さない');
+// メール：読むだけで変えず、確認待ちに入れる。同じメールは1回だけ
+const mk = (id, subject, type) => ({ getId: () => id, getSubject: () => subject, getPlainBody: () => '本文', getDate: () => new Date(now), getFrom: () => '"A商店" <a@example.com>', getAttachments: () => [{ getContentType: () => type, getSize: () => 10, getBytes: () => 'PDF' }] });
+let box = [mk('x1', '=値上げ', 'application/pdf')], pushed = 0; mock.GmailApp.search = () => [{ getMessages: () => box }]; gas.push(() => { pushed++; });
+gas.ai(p => { sent = p; return { rows: [{ name: 'ハム', price: 1400, pack: 500, unit: 'g' }] }; });
+gas.mail(); gas.mail();
+let ib = ok('materials', {}, E).inbox; assert.strictEqual(ib.length, 1); assert.strictEqual(pushed, 1); assert.strictEqual(ib[0].subject, '値上げ'); assert.strictEqual(sent[1].inlineData.mimeType, 'application/pdf'); assert.strictEqual(m1('ハム').price, 1300);
+ok('applyPrices', { inboxId: 'x1', changes: [ch('ハム', 1400)] }, E); assert.strictEqual(ok('materials').inbox.length, 0); assert.strictEqual(m1('ハム').price, 1400);
+box = [mk('x2', '休業のお知らせ', 'text/plain')]; gas.ai(() => ({ rows: [] })); gas.mail(); assert.strictEqual(ok('materials').inbox.length, 0); assert.strictEqual(pushed, 1);
+box = [mk('x3', '改定', 'text/plain')]; gas.ai(() => { throw new Error('Geminiの無料枠の回数上限に達しました'); }); gas.mail(); assert.strictEqual(ok('materials').inbox.length, 0);
+gas.ai(() => { throw new Error('AIの返事を読み取れませんでした'); }); gas.mail(); assert.strictEqual(ok('materials').inbox[0].result, null); ok('closePriceInbox', { id: 'x3' }); assert.strictEqual(ok('materials').inbox.length, 0);
+
+['readPrices', 'applyPrices', 'cancelNextPrice', 'closePriceInbox'].forEach(a => ng(/だけが使えます/, a, { text: 'x', changes: [] }, S));
 console.log('OK');

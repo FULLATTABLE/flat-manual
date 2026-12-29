@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="FLAT管理">
 <meta name="theme-color" content="#0098d6">
 <title>材料と仕入れ値 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20261229a">
+<link rel="stylesheet" href="style.css?v=20261229b">
 </head>
 <body>
 <header class="bar">
@@ -47,7 +47,8 @@
         <label><span class="muted">メーカー</span><input type="text" id="f-maker"></label>
         <label><span class="muted">問屋</span><input type="text" id="f-vendor"></label>
       </div>
-      <label class="field"><span>備考</span><input type="text" id="f-note"></label>
+      <label class="field"><span>備考（金額を変えると、日時と前の金額が自動で足されます）</span><textarea id="f-note"></textarea></label>
+      <div id="nextBox" class="hidden" style="margin-bottom:12px"><strong id="nextText"></strong> <button type="button" class="small" id="nextCancel">予約を取り消す</button></div>
       <div class="row">
         <button class="primary grow" id="saveMat">保存</button>
         <button type="button" id="cancelMat">やめる</button>
@@ -55,7 +56,23 @@
       </div>
     </form>
 
+    <div class="card hidden" id="readBox">
+      <h2>仕入れ値の変更を読み取る</h2>
+      <div id="readIn">
+        <label class="field"><span>書類の写真（5枚まで）</span><input type="file" id="readFiles" accept="image/*" multiple></label>
+        <label class="field"><span>または、お知らせの文面を貼り付け</span><textarea id="readText" placeholder="メールやLINEの文面をそのまま"></textarea></label>
+        <div class="row"><button class="primary grow" id="readGo">読み取る</button><button id="readCancel">やめる</button></div>
+      </div>
+      <div id="readOut" class="hidden">
+        <p class="muted" id="readNote" style="margin-top:0"></p>
+        <div id="readRows"></div>
+        <div class="row"><button class="primary grow" id="applyGo"></button><button id="readBack">やめる</button></div>
+      </div>
+    </div>
+
     <div id="listBox">
+      <div id="inbox"></div>
+      <button id="readOpen" style="width:100%;margin-bottom:10px">📷 書類やお知らせから仕入れ値を変える</button>
       <div class="row" style="margin-bottom:8px">
         <input type="text" id="q" class="grow" placeholder="材料名・問屋で探す">
         <button class="primary" id="addMat">＋ 足す</button>
@@ -77,20 +94,20 @@
 <script src="config.js?v=20261218b"></script>
 <script src="common.js?v=20261218b"></script>
 <script src="admin.js?v=20261218b"></script>
-<script src="cost.js?v=20261229a"></script>
+<script src="cost.js?v=20261229b"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
   const F = ['name', 'cat', 'pack', 'unit', 'price', 'altName', 'altQty', 'maker', 'vendor', 'note'];
   const NONE = '仕入れ値なし';
-  let items = [], editing = '';
+  let items = [], inbox = [], editing = '';
 
   FMA.requireLogin(load);
 
   async function load() {
-    try { items = (await FMA.adminApi('materials')).items; }
+    try { const d = await FMA.adminApi('materials'); items = d.items; inbox = d.inbox || []; }
     catch (e) { $('list').innerHTML = '<p class="muted">読み込めませんでした</p>'; FM.toast(e.message, true); return; }
-    drawCats(); draw();
+    drawCats(); draw(); drawInbox();
   }
   function drawCats() {
     const cur = $('cat').value, cs = FMC.cats(items);
@@ -102,9 +119,11 @@
     const w = FMC.find($('q').value), c = $('cat').value;
     $('list').innerHTML = items.filter(x => (c === NONE ? FMC.perUnit(x) === NONE : !c || x.cat === c) && FMC.find(x.name + x.vendor + x.maker).indexOf(w) >= 0).map(x => {
       const p = FMC.perUnit(x);
-      return `<button data-id="${FM.esc(x.id)}"><span>${FM.esc(x.name)}<small>${FM.esc([x.maker, x.vendor].filter(v => v).join('・') || x.cat)}</small></span><b class="${p === NONE ? 'none' : ''}">${FM.esc(p)}</b></button>`;
+      return `<button data-id="${FM.esc(x.id)}"><span>${FM.esc(x.name)}<small>${FM.esc([x.maker, x.vendor].filter(v => v).join('・') || x.cat)}</small>${x.nextDate ? `<small class="next">${FM.esc(nextText(x))}</small>` : ''}</span><b class="${p === NONE ? 'none' : ''}">${FM.esc(p)}</b></button>`;
     }).join('') || '<p class="muted">材料がありません</p>';
   }
+  const md = d => { const p = d.split('-'); return `${p[0]}/${Number(p[1])}/${Number(p[2])}`; };
+  const nextText = x => `${md(x.nextDate)}から ${FMC.perUnit({ price: x.nextPrice, pack: x.nextPack || x.pack, unit: x.unit })}`;
   $('q').oninput = $('cat').onchange = draw;
 
   function open(x) {
@@ -114,6 +133,7 @@
     if (!$('f-unit').value) { $('f-unit').add(new Option(x.unit)); $('f-unit').value = x.unit; }
     $('formTitle').textContent = editing ? '材料を直す' : '材料を足す';
     $('delMat').classList.toggle('hidden', !editing);
+    $('nextBox').classList.toggle('hidden', !x.nextDate); $('nextText').textContent = x.nextDate ? nextText(x) : '';
     show(true); per();
   }
   function show(on) { $('form').classList.toggle('hidden', !on); $('listBox').classList.toggle('hidden', on); window.scrollTo(0, 0); }
@@ -139,6 +159,106 @@
     if (!window.confirm('この材料を削除します。よろしいですか？')) return;
     try { await FMA.adminApi('removeMaterial', { id: editing }); items = items.filter(v => v.id !== editing); drawCats(); draw(); show(false); FM.toast('削除しました'); }
     catch (e) { FM.toast(e.message, true); }
+  };
+
+  $('nextCancel').onclick = async () => {
+    try { const x = await FMA.adminApi('cancelNextPrice', { id: editing }); items[items.findIndex(v => v.id === x.id)] = x; draw(); $('nextBox').classList.add('hidden'); FM.toast('予約を取り消しました'); }
+    catch (e) { FM.toast(e.message, true); }
+  };
+
+  /* 書類・お知らせから仕入れ値を変える */
+  let rows = [], tax = null, inboxId = '';
+  function drawInbox() {
+    $('inbox').innerHTML = inbox.map(x => `<div class="card inbox" data-id="${FM.esc(x.id)}"><strong>✉️ ${FM.esc(x.from)}</strong> <span class="muted">${FM.esc(new Date(x.at).toLocaleDateString('ja-JP'))}</span>
+      <div>${FM.esc(x.subject)}</div><div class="row" style="margin-top:8px">${x.result ? `<button class="primary grow" data-see>${x.result.rows.length}件の変更を確認する</button>` : '<span class="grow cost-note" style="margin:0">読み取れませんでした。メールを見て直してください。</span>'}<button data-skip>片付ける</button></div></div>`).join('');
+  }
+  $('inbox').addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const x = inbox.find(v => v.id === b.closest('.inbox').dataset.id);
+    if (b.hasAttribute('data-see')) return showResult(x.result, x.id);
+    if (!window.confirm('入れ替えずに片付けます。よろしいですか？')) return;
+    try { await FMA.adminApi('closePriceInbox', { id: x.id }); inbox = inbox.filter(v => v !== x); drawInbox(); } catch (err) { FM.toast(err.message, true); }
+  });
+  function readShow(on, out) {
+    $('readBox').classList.toggle('hidden', !on); $('listBox').classList.toggle('hidden', on);
+    $('readIn').classList.toggle('hidden', !!out); $('readOut').classList.toggle('hidden', !out); window.scrollTo(0, 0);
+  }
+  $('readOpen').onclick = () => readShow(true);
+  $('readCancel').onclick = () => readShow(false);
+  $('readBack').onclick = () => { if (!rows.length || window.confirm('読み取った内容を捨てます。よろしいですか？')) readShow(false); };
+  $('readGo').onclick = async () => {
+    const files = Array.from($('readFiles').files).slice(0, 5), text = $('readText').value.trim();
+    if (!files.length && !text) { FM.toast('写真を選ぶか、文面を貼り付けてください', true); return; }
+    $('readGo').disabled = true; $('readGo').textContent = '読み取っています…（1分ほど）';
+    try {
+      const images = [];
+      for (const f of files) images.push(await FM.resizeImage(f, 2200, 0.85));
+      showResult(await FMA.adminApi('readPrices', { images, text }), '');
+      $('readFiles').value = ''; $('readText').value = '';
+    } catch (e) { FM.toast(e.message, true); }
+    $('readGo').disabled = false; $('readGo').textContent = '読み取る';
+  };
+  function showResult(r, id) {
+    inboxId = id; tax = r.taxIncluded;
+    rows = r.rows.map(x => { const o = { src: x, matId: x.matId, on: false }; fill(o); o.on = ready(o) && x.sure && !o.why && !big(o) && tax !== true; return o; });
+    const n = [];
+    if (!rows.length) n.push('値段の変更が見つかりませんでした。写真を明るく、正面から撮り直してみてください。');
+    else n.push('書類と見比べて、入れ替えるものにチェックを入れてください。はっきり分かったものには、もう入っています。');
+    if (tax === true) n.push('この書類の金額は税込のようです。材料一覧が税抜なら、税抜に直してください。');
+    $('readNote').textContent = n.join(' ');
+    drawRows(); readShow(true, true);
+  }
+  const mat = o => items.find(x => x.id === o.matId);
+  const ready = o => !!mat(o) && CostCore.num(o.price) > 0 && CostCore.num(o.pack) > 0;
+  const change = o => { const m = mat(o), a = m && CostCore.num(m.price) / CostCore.num(m.pack), b = CostCore.num(o.price) / CostCore.num(o.pack); return a > 0 && b > 0 ? (b / a - 1) * 100 : null; };
+  const big = o => { const c = change(o); return c !== null && Math.abs(c) > 40; };
+  function fill(o) {
+    const m = mat(o), p = m ? FMC.propose(o.src, m) : { price: o.src.price, pack: o.src.pack, why: '' };
+    o.price = p.price === null ? '' : p.price; o.pack = p.pack === null ? '' : p.pack; o.why = p.why; o.date = o.date || o.src.date;
+  }
+  function rowInfo(o) {
+    const m = mat(o); if (!m) return ['どの材料か、選んでください', true];
+    if (!ready(o)) return [o.why || '金額と入数を入れてください', true];
+    const c = change(o), now = FMC.perUnit(m), next = FMC.perUnit({ price: o.price, pack: o.pack, unit: m.unit });
+    return [`${now} → ${next}` + (c === null ? '' : `（${c >= 0 ? '+' : ''}${c.toFixed(1)}%）`) + (big(o) ? ' 変わり方が大きいので確かめてください' : '') + (o.why ? ' ' + o.why : ''), big(o) || !!o.why];
+  }
+  function drawRows() {
+    $('readRows').innerHTML = rows.map((o, i) => { const m = mat(o); return `<div class="edit-row price-row" data-i="${i}">
+      <label class="row"><input type="checkbox" id="pr-on${i}" data-k="on" ${o.on ? 'checked' : ''}><strong>${FM.esc(o.src.name)}</strong></label>
+      <button class="small" data-pick>${m ? '材料：' + FM.esc(m.name) : '材料を選ぶ'}</button>
+      <div class="price-in"><label>新しい金額（円）<input type="text" inputmode="decimal" id="pr-p${i}" data-k="price" value="${FM.esc(o.price)}"></label>
+      <label>入数（${FM.esc(m ? m.unit : o.src.unit)}）<input type="text" inputmode="decimal" id="pr-k${i}" data-k="pack" value="${FM.esc(o.pack)}"></label>
+      <label>いつから<input type="date" id="pr-d${i}" data-k="date" value="${FM.esc(o.date)}"></label></div><div data-info></div></div>`; }).join('');
+    rows.forEach((o, i) => info(i)); count();
+  }
+  function info(i) {
+    const el = $('readRows').children[i], r = rowInfo(rows[i]), box = el.querySelector('[data-info]');
+    box.textContent = r[0]; box.className = r[1] ? 'warn' : '';
+    const cb = el.querySelector('[data-k=on]'); cb.disabled = !ready(rows[i]); if (cb.disabled) rows[i].on = false; cb.checked = rows[i].on;
+  }
+  function count() { const n = rows.filter(o => o.on).length; $('applyGo').textContent = `${n}件を入れ替える`; $('applyGo').disabled = !n; }
+  $('readRows').addEventListener('input', e => {
+    const el = e.target.closest('.price-row'), k = e.target.dataset.k; if (!el || !k) return;
+    const i = Number(el.dataset.i), o = rows[i];
+    if (k === 'on') o.on = e.target.checked; else { o[k] = e.target.value; if (k !== 'date') o.why = ''; }
+    info(i); count();
+  });
+  $('readRows').addEventListener('click', e => {
+    const b = e.target.closest('[data-pick]'); if (!b) return;
+    const o = rows[Number(b.closest('.price-row').dataset.i)];
+    FMC.pick(FMC.book({ items }), '', x => { o.matId = x.id; fill(o); o.on = ready(o); drawRows(); }, null);
+  });
+  $('applyGo').onclick = async () => {
+    const list = rows.filter(o => o.on);
+    const dup = list.find((o, i) => list.findIndex(p => p.matId === o.matId) !== i);
+    if (dup) { FM.toast(`「${mat(dup).name}」が2回選ばれています。どちらかを外してください`, true); return; }
+    $('applyGo').disabled = true;
+    try {
+      const r = await FMA.adminApi('applyPrices', { inboxId, changes: list.map(o => { const m = mat(o); return { id: o.matId, price: o.price, pack: o.pack, date: o.date, oldPrice: m.price, oldPack: m.pack }; }) });
+      rows = []; readShow(false); await load();
+      FM.toast([r.done ? `${r.done}件を入れ替えました` : '', r.reserved ? `${r.reserved}件は、その日になったら切り替わります` : ''].filter(x => x).join('。'));
+    } catch (e) { FM.toast(e.message, true); }
+    if (rows.length) count();
   };
 
   /* まとめて取り込む */

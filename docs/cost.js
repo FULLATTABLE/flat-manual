@@ -109,5 +109,21 @@ var CostCore = {
     draw(); document.body.appendChild(el); el.showModal();
   }
 
-  window.FMC = { book, pick, yen, perUnit, find, cats };
+  /** 読み取った1行を、今の材料にあてはめて新しい金額にする。決められないときは why */
+  function propose(r, m) {
+    const old = CostCore.num(m.price), oldPack = CostCore.num(m.pack), same = CostCore.unit(r.unit) === CostCore.unit(m.unit);
+    const pack = same && r.pack > 0 ? r.pack : oldPack;
+    let price = null, why = '';
+    if (r.price !== null) {
+      price = r.price;
+      if (r.pack > 0 && !same) why = `書類の単位（${r.unit}）が材料一覧（${m.unit}）と違います。入数を確かめてください`;
+      else if (!(r.pack > 0)) why = '書類に入数がありません。今と同じ入数とみなしています';
+    } else if (r.perKg !== null && pack > 0 && m.unit === 'g') price = Math.round(r.perKg * pack / 1000);
+    else if (r.pct !== null && old !== null) return { price: Math.round(old * (1 + r.pct / 100)), pack: oldPack, why: `${r.pct}%の変更から計算しました` };
+    else if (r.diff !== null && old !== null) return { price: old + r.diff, pack: oldPack, why: `差額${r.diff}円から計算しました` };
+    else why = '新しい金額を読み取れませんでした';
+    return { price, pack, why };
+  }
+
+  window.FMC = { propose, book, pick, yen, perUnit, find, cats };
 })();
