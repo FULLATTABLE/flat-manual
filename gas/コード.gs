@@ -35,9 +35,10 @@ function normRole_(v) {
 
 const SHEETS = {
   manuals: ['id', 'title', 'youtubeId', 'status', 'createdAt', 'updatedAt', 'memo', 'note', 'store', 'folder', 'tags', 'author', 'authorId', 'driveFileId',
-    'type', 'yieldQty', 'yieldUnit', 'body', 'cover', 'coverThumb', 'srcPost', 'srcItem', 'srcUrl', 'srcAnnounced'],
+    'type', 'yieldQty', 'yieldUnit', 'body', 'cover', 'coverThumb', 'srcPost', 'srcItem', 'srcUrl', 'srcAnnounced', 'price'],
   steps: ['manualId', 'idx', 'start'].concat(flatLang_(['title', 'desc'])).concat(['image']),
-  ingredients: ['manualId', 'idx', 'grp', 'name', 'amount', 'unit', 'note'],
+  ingredients: ['manualId', 'idx', 'grp', 'name', 'amount', 'unit', 'note', 'matId'],
+  materials: ['id', 'name', 'cat', 'maker', 'vendor', 'unit', 'pack', 'price', 'altName', 'altQty', 'note', 'updatedAt', 'updatedBy'], // 仕入れ値（社外秘）
   subs: ['manualId', 'idx', 'start', 'end'].concat(LANGS.map(l => 'text_' + l)),
   quiz: ['manualId', 'idx', 'question', 'choices', 'answer'],
   staff: ['name', 'active', 'lineUserId', 'lineName', 'approved', 'registeredAt', 'store', 'role', 'folderOrder', 'talknoteId'],
@@ -140,7 +141,7 @@ function ensureHeadersNow_() {
     }
   });
   if (created) seedLists_();
-  ['staff', 'logs', 'manuals', 'steps'].forEach(name => {
+  ['staff', 'logs', 'manuals', 'steps', 'ingredients', 'materials'].forEach(name => {
     const sh = ss.getSheetByName(name);
     if (!sh) return;
     const header = SHEETS[name];
@@ -472,7 +473,8 @@ function getManualNow_(id, includeDrafts) {
   });
   const ingredients = readAll_('ingredients').filter(r => String(r.manualId) === String(id)).sort(byIdx).map(r => ({
     group: String(r.grp || ''), name: String(r.name || ''), amount: String(r.amount === undefined ? '' : r.amount),
-    unit: String(r.unit || ''), note: String(r.note || '')
+    unit: String(r.unit || ''), note: String(r.note || ''),
+    matId: includeDrafts ? String(r.matId || '') : undefined
   }));
   const subs = readAll_('subs').filter(r => String(r.manualId) === String(id)).sort(byIdx).map(r => {
     const o = { start: Number(r.start) || 0, end: Number(r.end) || 0, text: {} };
@@ -491,6 +493,7 @@ function getManualNow_(id, includeDrafts) {
     type: String(m.type || 'video'), yieldQty: m.yieldQty === '' || m.yieldQty === undefined ? '' : String(m.yieldQty),
     yieldUnit: String(m.yieldUnit || ''), body: String(m.body || ''), cover: String(m.cover || ''),
     ingredients: ingredients,
+    price: includeDrafts ? (CostCore.num(m.price) === null ? '' : CostCore.num(m.price)) : undefined, // 売価は編集画面にだけ返す
     steps: steps, subs: subs, quiz: quiz, langs: LANGS, langNames: LANG_NAMES
   };
 }
@@ -521,6 +524,7 @@ function saveManual_(m) {
       type: m.type !== undefined ? (m.type === 'recipe' ? 'recipe' : 'video') : (base.type || 'video'),
       yieldQty: m.yieldQty !== undefined ? m.yieldQty : (base.yieldQty === undefined ? '' : base.yieldQty),
       yieldUnit: m.yieldUnit !== undefined ? m.yieldUnit : (base.yieldUnit || ''),
+      price: m.price !== undefined ? (CostCore.num(m.price) === null ? '' : CostCore.num(m.price)) : (base.price === undefined ? '' : base.price),
       body: m.body !== undefined ? String(m.body).slice(0, 20000) : (base.body || ''),
       cover: m.cover !== undefined ? m.cover : (base.cover || ''),
       coverThumb: m.coverThumb !== undefined ? (/^data:image\/(jpeg|png|webp);base64,/.test(m.coverThumb) ? String(m.coverThumb).slice(0, 45000) : '') : (base.coverThumb || ''),
@@ -553,8 +557,8 @@ function saveManual_(m) {
       LANGS.forEach(l => { o['title_' + l] = (s.title || {})[l] || ''; o['desc_' + l] = (s.desc || {})[l] || ''; });
       return o;
     }));
-    if (m.ingredients) replaceRows_('ingredients', id, m.ingredients.map((g, i) => ({
-      idx: i, grp: g.group || '', name: g.name || '', amount: String(g.amount === undefined ? '' : g.amount), unit: g.unit || '', note: g.note || ''
+    if (m.ingredients) replaceRows_('ingredients', id, keepMatIds_(id, m.ingredients).map((g, i) => ({
+      idx: i, grp: g.group || '', name: g.name || '', amount: String(g.amount === undefined ? '' : g.amount), unit: g.unit || '', note: g.note || '', matId: g.matId || ''
     })));
     if (m.subs) replaceRows_('subs', id, m.subs.map((s, i) => {
       const o = { idx: i, start: round1_(s.start), end: round1_(s.end) };
@@ -2150,6 +2154,11 @@ const ADMIN_ACTIONS = {
     if (m.status === 'published' && !isRecipe && !(m.youtubeId || (cur && cur.youtubeId))) throw new Error('YouTubeのURLを入れてから公開してください');
     return saveManual_(m);
   },
+  // 材料と仕入れ値（店舗責任者以上。まとめて取り込み・削除は管理者だけ）
+  materials: (req, a) => materialsList_(a),
+  saveMaterial: (req, a) => saveMaterial_(req.material, a),
+  importMaterials: (req, a) => { requireAdmin_(a); return importMaterials_(req.materials, a); },
+  removeMaterial: (req, a) => { requireAdmin_(a); return removeMaterial_(req.id); },
   uploadImage: req => uploadImage_(req),
   sheetList: (req, a) => { requireAdmin_(a); return sheetList_(req); },
   importSheets: (req, a) => { requireAdmin_(a); return importSheets_(req, a); },

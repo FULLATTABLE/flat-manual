@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="FLAT管理">
 <meta name="theme-color" content="#0098d6">
 <title>編集 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20261218b">
+<link rel="stylesheet" href="style.css?v=20261229a">
 </head>
 <body>
 <header class="bar">
@@ -101,10 +101,22 @@
     </section>
 
     <section id="tab-ingr" class="hidden">
+      <div class="card cost-card hidden" id="costCard">
+        <div class="cost-main">
+          <div><span>1個あたり原価</span><strong id="costEach">—</strong></div>
+          <div><span>原価率</span><strong id="costRate">—</strong></div>
+          <div><span>全量</span><strong id="costTotal">—</strong></div>
+        </div>
+        <label class="row" style="margin-top:8px"><span class="muted" style="flex:none">売価（税抜・1個）</span><input type="text" inputmode="decimal" id="sellPrice" placeholder="200"></label>
+        <p id="costNote" class="cost-note"></p>
+        <p class="muted" style="margin:0;font-size:13px">原価と売価は、管理者と店舗責任者にだけ見えます。</p>
+      </div>
       <p class="muted" style="margin-top:0">グループ（例：生地・フィリング）・材料・分量・単位・メモ。分量は数字だけにすると、スタッフの画面で個数に合わせて計算できます。</p>
       <div class="ingr-edit muted" style="font-size:12px"><span>グループ</span><span>材料</span><span>分量</span><span>単位</span><span></span></div>
       <div id="ingrList"></div>
-      <button id="addIngr" style="width:100%">＋ 材料を足す</button>
+      <button id="pickIngr" class="primary hidden" style="width:100%;margin-bottom:8px">＋ 材料を一覧から足す</button>
+      <button id="addIngr" style="width:100%">＋ 材料を足す（手入力）</button>
+      <button id="linkIngr" class="hidden" style="width:100%;margin-top:8px">名前が同じ材料を一覧とつなぐ</button>
     </section>
 
     <section id="tab-subs" class="hidden">
@@ -134,6 +146,7 @@
 <script src="config.js?v=20261218b"></script>
 <script src="common.js?v=20261218b"></script>
 <script src="admin.js?v=20261218b"></script>
+<script src="cost.js?v=20261229a"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -308,6 +321,7 @@
     $('body').value = m.body || '';
     if (m.cover) { $('coverImg').setAttribute('data-photo', m.cover); $('coverImg').classList.remove('hidden'); FM.loadPhotos($('recipeCard')); }
     ['yieldQty', 'yieldUnit', 'body'].forEach(k => $(k).addEventListener('input', markChanged));
+    loadCost();
   }
   async function uploadPhoto(file) {
     const full = await FM.resizeImage(file, 1600, 0.82);
@@ -339,14 +353,67 @@
           <button class="small danger" data-act="del">×</button>
         </div>
         <input type="text" data-f="note" value="${FM.esc(g.note)}" placeholder="メモ（任意）" style="margin-top:4px;padding:6px;font-size:13px">
+        ${mats ? `<div class="cost-line"><button class="small" data-act="pick">${g.matId ? '✓ ' + FM.esc(mats.label(g.matId)) : '一覧から選ぶ'}</button><span class="grow" data-why="${i}"></span><strong data-cost="${i}"></strong></div>` : ''}
       </div>`).join('') || '<p class="muted">材料がありません（作業マニュアルなら空のままでOK）</p>';
+    renderCost();
   }
-  bindList('ingrList', () => m.ingredients, (g, f, v) => { g[f] = v; }, (g, act, i) => {
+
+  /* ---------- 原価 ---------- */
+  let mats = null; // 材料一覧（取れなければ、これまでどおり手入力だけ）
+  async function loadCost() {
+    if (m.type !== 'recipe') return;
+    $('sellPrice').value = m.price === undefined ? '' : m.price;
+    try { mats = FMC.book(await FMA.adminApi('materials')); } catch (e) { console.warn(e); return; }
+    ['costCard', 'pickIngr'].forEach(k => $(k).classList.remove('hidden'));
+    $('sellPrice').addEventListener('input', () => { markChanged(); renderCost(); });
+    ['yieldQty', 'yieldUnit'].forEach(k => $(k).addEventListener('input', renderCost));
+    renderIngr();
+  }
+  function renderCost() {
+    if (!mats || m.type !== 'recipe') return;
+    const byG = ['g', 'kg'].indexOf(CostCore.unit($('yieldUnit').value)) >= 0;
+    m.ingredients.forEach((g, i) => {
+      const c = CostCore.line(g, mats), cost = document.querySelector(`[data-cost="${i}"]`), why = document.querySelector(`[data-why="${i}"]`);
+      if (cost) cost.textContent = c.cost === null ? '' : FMC.yen(c.cost);
+      if (why) why.textContent = c.why;
+    });
+    const r = CostCore.recipe({ ingredients: m.ingredients, yieldQty: $('yieldQty').value, yieldUnit: $('yieldUnit').value, price: $('sellPrice').value }, mats);
+    $('costEach').textContent = FMC.yen(r.each);
+    $('costRate').textContent = r.rate === null ? '—' : r.rate.toFixed(1) + '%';
+    $('costTotal').textContent = FMC.yen(r.total, 0) + (byG && r.perG !== null ? '（1kg ' + FMC.yen(r.perG * 1000, 0) + '）' : '');
+    const notes = [];
+    if (r.missing) notes.push(`原価を計算できない材料が${r.missing}件あります。実際の原価はこれより高くなります。`);
+    if (r.each === null && !byG && m.ingredients.length) notes.push('上の「できあがり」に個数を入れると、1個あたりが出ます。');
+    $('costNote').textContent = notes.join(' ');
+    $('linkIngr').classList.toggle('hidden', !m.ingredients.some(g => !g.matId && mats.byName(g.name)));
+  }
+  function pickFor(i) {
+    FMC.pick(mats, m.id, x => {
+      if (i === undefined) {
+        const last = m.ingredients[m.ingredients.length - 1];
+        m.ingredients.push({ group: last ? last.group : '', name: x.name, amount: '', unit: x.unit, note: '', matId: x.id });
+        i = m.ingredients.length - 1;
+      } else {
+        const g = m.ingredients[i];
+        g.matId = x.id; if (!g.name) g.name = x.name; if (!g.unit) g.unit = x.unit;
+      }
+      markChanged(); renderIngr();
+      const el = $('ingrList').querySelector(`.edit-row[data-i="${i}"] [data-f=amount]`); if (el) el.focus();
+    }, i !== undefined && m.ingredients[i].matId ? () => { m.ingredients[i].matId = ''; markChanged(); renderIngr(); } : null);
+  }
+  $('pickIngr').onclick = () => pickFor();
+  $('linkIngr').onclick = () => {
+    let n = 0;
+    m.ingredients.forEach(g => { const x = !g.matId && mats.byName(g.name); if (x) { g.matId = x.id; n++; } });
+    markChanged(); renderIngr(); FM.toast(n + '件をつなぎました');
+  };
+  bindList('ingrList', () => m.ingredients, (g, f, v) => { g[f] = v; renderCost(); }, (g, act, i) => {
+    if (act === 'pick') pickFor(i);
     if (act === 'del') { m.ingredients.splice(i, 1); markChanged(); renderIngr(); }
   });
   $('addIngr').onclick = () => {
     const last = m.ingredients[m.ingredients.length - 1];
-    m.ingredients.push({ group: last ? last.group : '', name: '', amount: '', unit: last ? last.unit : 'g', note: '' });
+    m.ingredients.push({ group: last ? last.group : '', name: '', amount: '', unit: last ? last.unit : 'g', note: '', matId: '' });
     markChanged(); renderIngr();
     const rows = $('ingrList').querySelectorAll('.edit-row');
     const el = rows[rows.length - 1]; if (el) el.querySelector('[data-f=name]').focus();
@@ -548,6 +615,7 @@
         ingredients: m.type === 'recipe' ? m.ingredients : undefined,
         yieldQty: m.type === 'recipe' ? $('yieldQty').value.trim() : undefined,
         yieldUnit: m.type === 'recipe' ? $('yieldUnit').value.trim() : undefined,
+        price: m.type === 'recipe' && mats ? $('sellPrice').value.trim() : undefined,
         body: m.type === 'recipe' ? $('body').value : undefined,
         cover: m.type === 'recipe' ? (m.cover || '') : undefined,
         coverThumb: coverThumb

@@ -260,3 +260,22 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 #hopLine h1 { font-size: 22px; margin: 14px 0 4px; }
 #hopLine .hop-btn { display: block; width: 100%; border: 0; cursor: pointer; margin: 20px 0 14px; padding: 16px; border-radius: 12px; background: #06c755; color: #fff; font-size: 18px; font-weight: 700; text-decoration: none; }
 #hopLine .hop-note { font-size: 13px; line-height: 1.7; }
+
+/* 材料と原価 */
+.cost-main { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.cost-main span { display: block; font-size: 13px; color: var(--sub); }
+.cost-main strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.cost-main div:first-child strong { font-size: 28px; line-height: 1.2; color: var(--accent); }
+.cost-note { color: var(--ng); font-size: 14px; margin: 8px 0; }
+.cost-note:empty { display: none; }
+.cost-line { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }
+.cost-line button { text-align: left; }
+.cost-line .grow { color: var(--ng); font-size: 13px; }
+.mat-pick { width: min(600px, 100vw); max-width: none; height: min(700px, 90vh); max-height: none; margin: auto auto 0; border: 0; border-radius: 16px 16px 0 0; padding: 14px; background: var(--card); color: var(--ink); }
+.mat-pick::backdrop { background: rgba(0,0,0,.45); }
+.mat-pick[open] { display: flex; flex-direction: column; gap: 8px; }
+.mat-list { flex: 1; overflow-y: auto; }
+.mat-list button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; border-width: 0 0 1px; border-radius: 0; background: none; padding: 11px 4px; }
+.mat-list small { display: block; color: var(--sub); }
+.mat-list b { white-space: nowrap; font-size: 14px; }
+.mat-list b.none { color: var(--ng); }

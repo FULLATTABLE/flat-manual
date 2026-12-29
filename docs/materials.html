@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest-admin.json">
+<link rel="icon" type="image/png" href="icons/admin-192.png">
+<link rel="apple-touch-icon" href="icons/admin-apple.png">
+<meta name="apple-mobile-web-app-title" content="FLAT管理">
+<meta name="theme-color" content="#0098d6">
+<title>材料と仕入れ値 - FLAT マニュアル</title>
+<link rel="stylesheet" href="style.css?v=20261229a">
+</head>
+<body>
+<header class="bar">
+  <a href="admin.html">‹ 管理</a>
+  <h1>材料と仕入れ値</h1>
+</header>
+<main>
+  <div id="loginBox" class="card hidden">
+    <h2>管理パスワード</h2>
+    <div class="row">
+      <input type="password" id="loginKey" class="grow" placeholder="ADMIN_KEY">
+      <button class="primary" id="loginBtn">入る</button>
+    </div>
+    <p class="muted" id="loginNote" style="margin:8px 0 0">店舗責任者の方は、LINEのマニュアルから「管理」を開いてください。</p>
+  </div>
+
+  <div id="adminMain" class="hidden">
+    <form class="card hidden" id="form">
+      <h2 id="formTitle">材料を足す</h2>
+      <label class="field"><span>材料名</span><input type="text" id="f-name"></label>
+      <label class="field"><span>分類</span><input type="text" id="f-cat" list="catList" placeholder="例：粉"></label>
+      <datalist id="catList"></datalist>
+      <div class="filters" style="margin:0 0 12px">
+        <label><span class="muted">入数（1袋の量）</span><input type="text" inputmode="decimal" id="f-pack" placeholder="25000"></label>
+        <label><span class="muted">単位</span><select id="f-unit"><option>g</option><option>ml</option><option>個</option><option>枚</option><option>本</option></select></label>
+      </div>
+      <label class="field"><span>仕入れ値（1袋・円）</span><input type="text" inputmode="decimal" id="f-price" placeholder="5000"></label>
+      <p style="margin:0 0 12px;font-weight:700" id="per"></p>
+      <div class="filters" style="margin:0 0 4px">
+        <label><span class="muted">別の数え方（本・枚など）</span><input type="text" id="f-altName"></label>
+        <label><span class="muted">その1つあたりの量</span><input type="text" inputmode="decimal" id="f-altQty"></label>
+      </div>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">例：1枚25gのハムなら「枚」と「25」。レシピで「3枚」と書いても計算できます。</p>
+      <div class="filters" style="margin:0 0 12px">
+        <label><span class="muted">メーカー</span><input type="text" id="f-maker"></label>
+        <label><span class="muted">問屋</span><input type="text" id="f-vendor"></label>
+      </div>
+      <label class="field"><span>備考</span><input type="text" id="f-note"></label>
+      <div class="row">
+        <button class="primary grow" id="saveMat">保存</button>
+        <button type="button" id="cancelMat">やめる</button>
+        <button type="button" class="danger admin-only hidden" id="delMat">削除</button>
+      </div>
+    </form>
+
+    <div id="listBox">
+      <div class="row" style="margin-bottom:8px">
+        <input type="text" id="q" class="grow" placeholder="材料名・問屋で探す">
+        <button class="primary" id="addMat">＋ 足す</button>
+      </div>
+      <select id="cat" aria-label="分類" style="margin-bottom:8px"></select>
+      <div class="card" style="padding:4px 12px"><div class="mat-list" id="list"><p class="muted">読み込み中…</p></div></div>
+
+      <div class="card admin-only">
+        <h2>まとめて取り込む</h2>
+        <p class="muted" style="margin-top:0">CSVファイルを選ぶか、スプレッドシートの表をコピーして貼り付けます。1行目は見出しにしてください（材料名・分類・メーカー・問屋・単位・入数・仕入れ値・数え方・1つあたり・備考）。同じ名前の材料は書き換えます。</p>
+        <label class="field"><span>CSVファイル</span><input type="file" id="impFile" accept=".csv,.tsv,.txt,text/csv,text/plain"></label>
+        <label class="field"><span>または貼り付け</span><textarea id="impText"></textarea></label>
+        <button id="impGo" style="width:100%">内容を確かめて取り込む</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="config.js?v=20261218b"></script>
+<script src="common.js?v=20261218b"></script>
+<script src="admin.js?v=20261218b"></script>
+<script src="cost.js?v=20261229a"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const F = ['name', 'cat', 'pack', 'unit', 'price', 'altName', 'altQty', 'maker', 'vendor', 'note'];
+  const NONE = '仕入れ値なし';
+  let items = [], editing = '';
+
+  FMA.requireLogin(load);
+
+  async function load() {
+    try { items = (await FMA.adminApi('materials')).items; }
+    catch (e) { $('list').innerHTML = '<p class="muted">読み込めませんでした</p>'; FM.toast(e.message, true); return; }
+    drawCats(); draw();
+  }
+  function drawCats() {
+    const cur = $('cat').value, cs = FMC.cats(items);
+    $('cat').innerHTML = `<option value="">すべての分類（${items.length}件）</option><option>${NONE}</option>` + cs.map(c => `<option>${FM.esc(c)}</option>`).join('');
+    $('cat').value = cs.concat(NONE).indexOf(cur) >= 0 ? cur : '';
+    $('catList').innerHTML = cs.map(c => `<option value="${FM.esc(c)}">`).join('');
+  }
+  function draw() {
+    const w = FMC.find($('q').value), c = $('cat').value;
+    $('list').innerHTML = items.filter(x => (c === NONE ? FMC.perUnit(x) === NONE : !c || x.cat === c) && FMC.find(x.name + x.vendor + x.maker).indexOf(w) >= 0).map(x => {
+      const p = FMC.perUnit(x);
+      return `<button data-id="${FM.esc(x.id)}"><span>${FM.esc(x.name)}<small>${FM.esc([x.maker, x.vendor].filter(v => v).join('・') || x.cat)}</small></span><b class="${p === NONE ? 'none' : ''}">${FM.esc(p)}</b></button>`;
+    }).join('') || '<p class="muted">材料がありません</p>';
+  }
+  $('q').oninput = $('cat').onchange = draw;
+
+  function open(x) {
+    editing = x.id || '';
+    F.forEach(k => { $('f-' + k).value = x[k] === undefined ? '' : x[k]; });
+    $('f-unit').value = x.unit || 'g';
+    if (!$('f-unit').value) { $('f-unit').add(new Option(x.unit)); $('f-unit').value = x.unit; }
+    $('formTitle').textContent = editing ? '材料を直す' : '材料を足す';
+    $('delMat').classList.toggle('hidden', !editing);
+    show(true); per();
+  }
+  function show(on) { $('form').classList.toggle('hidden', !on); $('listBox').classList.toggle('hidden', on); window.scrollTo(0, 0); }
+  const values = () => F.reduce((o, k) => { o[k] = $('f-' + k).value.trim(); return o; }, { id: editing });
+  const per = () => { $('per').textContent = '単価 ' + FMC.perUnit(values()); };
+  $('form').addEventListener('input', per);
+  $('addMat').onclick = () => open({ name: $('q').value.trim(), unit: 'g' });
+  $('cancelMat').onclick = () => show(false);
+  $('list').onclick = e => { const b = e.target.closest('button'); const x = b && items.find(v => v.id === b.dataset.id); if (x) open(x); };
+
+  $('form').onsubmit = async e => {
+    e.preventDefault();
+    $('saveMat').disabled = true;
+    try {
+      const x = await FMA.adminApi('saveMaterial', { material: values() });
+      const i = items.findIndex(v => v.id === x.id);
+      if (i >= 0) items[i] = x; else items.push(x);
+      drawCats(); draw(); show(false); FM.toast('保存しました。使っているレシピの原価にも反映されます');
+    } catch (err) { FM.toast(err.message, true); }
+    $('saveMat').disabled = false;
+  };
+  $('delMat').onclick = async () => {
+    if (!window.confirm('この材料を削除します。よろしいですか？')) return;
+    try { await FMA.adminApi('removeMaterial', { id: editing }); items = items.filter(v => v.id !== editing); drawCats(); draw(); show(false); FM.toast('削除しました'); }
+    catch (e) { FM.toast(e.message, true); }
+  };
+
+  /* まとめて取り込む */
+  const HEAD = { '材料名': 'name', '分類': 'cat', 'メーカー': 'maker', '問屋': 'vendor', '単位': 'unit', '入数': 'pack', '仕入れ値': 'price', '数え方': 'altName', '1つあたり': 'altQty', '備考': 'note' };
+  // Excelで保存したCSV（Shift_JIS）も読む
+  async function readText(file) {
+    const buf = await file.arrayBuffer();
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+    catch (e) { return new TextDecoder('shift_jis').decode(buf); }
+  }
+  function parse(text) {
+    text = text.replace(/^\uFEFF/, '');
+    const sep = text.split('\n')[0].indexOf('\t') >= 0 ? '\t' : ',';
+    const rows = [[]]; let cell = '', quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c; }
+      else if (c === '"' && !cell) quoted = true;
+      else if (c === sep) { rows[rows.length - 1].push(cell); cell = ''; }
+      else if (c === '\n') { rows[rows.length - 1].push(cell); cell = ''; rows.push([]); }
+      else if (c !== '\r') cell += c;
+    }
+    rows[rows.length - 1].push(cell);
+    const head = rows.shift().map(h => HEAD[h.normalize('NFKC').trim()]);
+    if (head.indexOf('name') < 0) throw new Error('1行目に「材料名」の見出しがありません');
+    return rows.map(r => { const o = {}; head.forEach((h, i) => { if (h) o[h] = (r[i] || '').trim(); }); return o; }).filter(o => o.name);
+  }
+  $('impGo').onclick = async () => {
+    try {
+      const f = $('impFile').files[0], list = parse(f ? await readText(f) : $('impText').value);
+      if (!window.confirm(`${list.length}件を取り込みます。最初は「${(list[0] || {}).name || ''}」です。よろしいですか？`)) return;
+      $('impGo').disabled = true;
+      const r = await FMA.adminApi('importMaterials', { materials: list });
+      $('impFile').value = ''; $('impText').value = '';
+      await load(); FM.toast(`${r.added}件を足し、${r.updated}件を書き換えました`);
+    } catch (e) { FM.toast(e.message, true); }
+    $('impGo').disabled = false;
+  };
+})();
+</script>
+</body>
+</html>
