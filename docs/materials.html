@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="FLAT管理">
 <meta name="theme-color" content="#0098d6">
 <title>材料と仕入れ値 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20270102d">
+<link rel="stylesheet" href="style.css?v=20270102e">
 </head>
 <body>
 <header class="bar">
@@ -99,7 +99,7 @@
 <script src="config.js?v=20261218b"></script>
 <script src="common.js?v=20261218b"></script>
 <script src="admin.js?v=20261218b"></script>
-<script src="cost.js?v=20270102d"></script>
+<script src="cost.js?v=20270102e"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -220,7 +220,7 @@
   };
   function showResult(r, id) {
     inboxId = id; tax = r.taxIncluded;
-    rows = r.rows.map(x => { const o = { src: x, matId: x.matId, on: false, name: x.name, cat: '', vendor: vendorName(r.vendor || ''), maker: x.maker, unit: x.unit }; fill(o); o.on = ready(o) && !!mat(o) && x.sure && !o.why && !big(o) && tax !== true && !/もう/.test(rowInfo(o)[0]); return o; });
+    rows = r.rows.map(x => { const o = { src: x, matId: x.matId, on: false, name: x.name, cat: '', ask: false, vendor: vendorName(r.vendor || ''), maker: x.maker, unit: x.unit }; fill(o); o.on = ready(o) && !!mat(o) && x.sure && !o.why && !big(o) && tax !== true && !/もう/.test(rowInfo(o)[0]); o.ask = !!rowInfo(o)[2]; return o; });
     const n = [];
     if (!rows.length) n.push('値段が見つかりませんでした。書類を確かめてください。写真なら、明るく正面から撮り直してみてください。');
     else n.push('書類と見比べて、違うところは直してください。チェックの付いたものだけ登録します。はっきり分かったものには、もう付いています。赤字の「要確認」は、同じ材料か迷ったものです。');
@@ -242,7 +242,13 @@
     const m = mat(o), p = m ? FMC.propose(o.src, m) : { price: o.src.price, pack: o.src.pack, why: '' };
     o.price = p.price === null ? '' : p.price; o.pack = p.pack === null ? '' : p.pack; o.why = p.why; o.date = o.date || o.src.date;
   }
+  const changed = o => !!o.src.prev && o.matId !== o.src.prev.matId; // 前回と違う材料にした
   function rowInfo(o) {
+    const r = rowState(o), p = o.src.prev;
+    if (changed(o)) return [`${r[0].trim()}。前回（${md(p.at)}）は「${p.name}」で登録しています`, true, true];
+    return p && r[2] && !o.picked ? [`${r[0].trim()} 前回（${md(p.at)}）も「${p.name}」で登録しました。今回も合っているか確かめてください`, true, true] : r;
+  }
+  function rowState(o) {
     const m = mat(o), next = ready(o) ? FMC.perUnit({ price: o.price, pack: o.pack, unit: m ? m.unit : o.unit }) : '';
     if (!m && near(o).length && !o.picked) return ['似た材料があります。下の候補と同じものなら選び、違うなら新規で登録してください' + (next ? '' : '（1つの量も入れてください）'), true, true];
     if (!m) return next ? [`${next} で新しく登録します`, false] : [CostCore.num(o.price) > 0 && o.name.trim() ? '1つの量（入数）を入れてください' : '名前・金額・入数を入れてください', true];
@@ -250,7 +256,7 @@
     const c = change(o), guess = !o.src.sure && !o.picked;
     const same = c !== null && Math.abs(c) < 1e-6, kept = m.nextDate && m.nextDate === o.date && CostCore.num(m.nextPrice) === CostCore.num(o.price) && CostCore.num(m.nextPack) === CostCore.num(o.pack);
     if (!guess && (same || kept)) return [same ? `もうこの金額になっています（${next}）` : `${next} に切り替わる予約が、もう入っています`, false];
-    return [`${FMC.perUnit(m)} → ${next}` + (c === null ? '' : `（${c >= 0 ? '+' : ''}${c.toFixed(1)}%）`) + (big(o) ? ' 変わり方が大きいので確かめてください' : '') + (o.why ? ' ' + o.why : '') + (guess && !o.why ? ' 似ていますが、別の材料かもしれません。同じものか確かめてください' : ''), big(o) || !!o.why || guess, big(o) || !!o.why || guess];
+    return [`${FMC.perUnit(m)} → ${next}` + (c === null ? '' : `（${c >= 0 ? '+' : ''}${c.toFixed(1)}%）`) + (big(o) ? ' 変わり方が大きいので確かめてください' : '') + (o.why ? ' ' + o.why : '') + (guess && !o.why && !o.src.prev ? ' 似ていますが、別の材料かもしれません。同じものか確かめてください' : ''), big(o) || !!o.why || guess, big(o) || !!o.why || guess];
   }
   function drawRows() {
     const txt = (i, k, label, v, x) => `<label>${label}<input type="text" id="pr-${k}${i}" data-k="${k}" value="${FM.esc(v)}" ${x || ''}></label>`;
@@ -285,13 +291,34 @@
     if (b.dataset.near) { o.matId = b.dataset.near; o.picked = true; fill(o); o.on = ready(o); return drawRows(); }
     FMC.pick(FMC.book({ items }), '', x => { o.matId = x.id; o.picked = true; fill(o); o.on = ready(o); drawRows(); }, null);
   });
+  /** 前回と違う材料にしたものを、1つずつ聞き直す。全部「合っている」なら true */
+  function askChanged(o) {
+    const p = o.src.prev, now = mat(o) ? `「${mat(o).name}」` : `新しい材料「${o.name}」`;
+    return new Promise(done => {
+      const el = document.createElement('dialog'); el.className = 'ask-again'; let ans = '';
+      el.innerHTML = `<h2>あれ？前回と違います</h2><p><strong>${FM.esc(o.src.name)}</strong></p>
+        <p>前回（${FM.esc(md(p.at))}）は「${FM.esc(p.name)}」で登録しましたが、今回は${FM.esc(now)}になっています。これで合っていますか？</p>
+        <p class="muted">前回が間違いだったときは、「${FM.esc(p.name)}」の金額も見直してください（自動では戻りません。変更前の金額は備考にあります）。</p>
+        <button class="primary" data-a="ok">今回ので合っている</button><button data-a="prev">前回の「${FM.esc(p.name)}」に戻す</button><button data-a="">もう一度見直す</button>`;
+      el.onclick = e => { const b = e.target.closest('button'); if (b) { ans = b.dataset.a; el.close(); } };
+      el.addEventListener('close', () => { el.remove(); done(ans); });
+      document.body.appendChild(el); el.showModal();
+    });
+  }
   $('applyGo').onclick = async () => {
+    for (const o of rows.filter(x => x.on && changed(x))) {
+      const a = await askChanged(o);
+      if (a === 'ok') continue;
+      if (a === 'prev') { o.matId = o.src.prev.matId; o.picked = true; fill(o); o.on = ready(o); drawRows(); FM.toast('前回の材料に戻しました。金額を確かめて、もう一度押してください'); }
+      $('readRows').children[rows.indexOf(o)].scrollIntoView({ block: 'center' });
+      return;
+    }
     const list = rows.filter(o => o.on);
     const dup = list.find((o, i) => mat(o) && list.findIndex(p => p.matId === o.matId) !== i);
     if (dup) { FM.toast(`「${mat(dup).name}」が2回選ばれています。どちらかを外してください`, true); return; }
     $('applyGo').disabled = true;
     try {
-      const r = await FMA.adminApi('applyPrices', { inboxId, changes: list.map(o => { const m = mat(o), c = { code: o.src.code }; if (!m) return { ...c, isNew: true, material: { name: o.name, cat: o.cat, maker: o.maker, vendor: o.vendor, unit: o.unit }, price: o.price, pack: o.pack, date: o.date, old: o.src.old }; return { ...c, id: o.matId, price: o.price, pack: o.pack, date: o.date, oldPrice: m.price, oldPack: m.pack }; }) });
+      const r = await FMA.adminApi('applyPrices', { inboxId, changes: list.map(o => { const m = mat(o), c = { key: o.src.key, docName: o.src.name, ask: o.ask || changed(o) || (!!o.src.matId && o.matId !== o.src.matId) }; if (!m) return { ...c, isNew: true, material: { name: o.name, cat: o.cat, maker: o.maker, vendor: o.vendor, unit: o.unit }, price: o.price, pack: o.pack, date: o.date, old: o.src.old }; return { ...c, id: o.matId, price: o.price, pack: o.pack, date: o.date, oldPrice: m.price, oldPack: m.pack }; }) });
       rows = []; readShow(false); await load();
       FM.toast([r.done ? `${r.done}件を書き換えました` : '', r.added ? `${r.added}件を新しく登録しました` : '', r.reserved ? `${r.reserved}件は、その日になったら切り替わります` : ''].filter(x => x).join('。'));
     } catch (e) { FM.toast(e.message, true); }

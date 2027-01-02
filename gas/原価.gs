@@ -63,7 +63,7 @@ function materialOut_(r) {
   const n = v => { const x = CostCore.num(v); return x === null ? '' : x; };
   return { id: String(r.id), name: String(r.name), cat: String(r.cat || ''), maker: String(r.maker || ''), vendor: String(r.vendor || ''),
     unit: String(r.unit || 'g'), pack: n(r.pack), price: n(r.price), altName: String(r.altName || ''), altQty: n(r.altQty), note: String(r.note || ''),
-    nextPrice: n(r.nextPrice), nextPack: n(r.nextPack), nextDate: ymd_(r.nextDate), code: String(r.code || '') };
+    nextPrice: n(r.nextPrice), nextPack: n(r.nextPack), nextDate: ymd_(r.nextDate) };
 }
 
 /** 材料一覧と、材料として使えるレシピ（生地・仕込み品）の1gあたり原価 */
@@ -99,7 +99,7 @@ function materialsList_(actor) {
     return { id: id, title: String(manuals[id].title || ''), store: normStore_(manuals[id].store), perG: c.perG, missing: c.missing, uses: c.uses };
   });
   const inbox = readAll_('priceInbox').filter(r => r.id && (r.status === 'new' || r.status === 'error')).map(r => {
-    let result = null; try { result = JSON.parse(r.result); } catch (e) {}
+    let result = null; try { result = JSON.parse(r.result); withPrev_(result.rows, items); } catch (e) {}
     return { id: String(r.id), at: r.at instanceof Date ? r.at.toISOString() : String(r.at), from: String(r.from), subject: String(r.subject), result: r.status === 'new' ? result : null };
   });
   return { items: items, recipes: recipes, inbox: inbox };
@@ -264,19 +264,46 @@ function priceRows_(out) {
   const signed = v => { const n = Number(String(v === null || v === undefined || v === '' ? NaN : v).normalize('NFKC').replace(/[,\s%円¥+]/g, '')); return isFinite(n) ? n : null; };
   const vendor = String(out.vendor || '').slice(0, 60);
   const rows = (Array.isArray(out) ? out : out.rows || []).slice(0, 200).filter(r => r && r.name).map(r => {
-    const o = { code: codeKey_(vendor, r.code), old: CostCore.num(r.old), name: String(r.name).slice(0, 80), maker: String(r.maker || '').slice(0, 60), pack: CostCore.num(r.pack), unit: CostCore.unit(r.unit) || 'g', price: CostCore.num(r.price),
+    const o = { key: linkKey_(vendor, r.code, r.name), old: CostCore.num(r.old), name: String(r.name).slice(0, 80), maker: String(r.maker || '').slice(0, 60), pack: CostCore.num(r.pack), unit: CostCore.unit(r.unit) || 'g', price: CostCore.num(r.price),
       perKg: CostCore.num(r.perKg), pct: signed(r.pct), diff: signed(r.diff), date: ymd_(r.date) || ymd_(out.date) };
     const best = guessMaterial_(o, vendor, mats);
     o.matId = best.id; o.sure = best.sure; o.near = best.near || [];
     return o;
   });
-  return { vendor: vendor, taxIncluded: out.taxIncluded === true ? true : out.taxIncluded === false ? false : null, rows: rows };
+  return { vendor: vendor, taxIncluded: out.taxIncluded === true ? true : out.taxIncluded === false ? false : null, rows: withPrev_(rows, mats) };
 }
 
-/** 問屋ごとの商品コード。「A商事株式会社」「01234」→「a商事:01234」。一度登録すれば、次からは名前が違っても同じ材料だと分かる */
-function codeKey_(vendor, code) {
-  const c = String(code || '').normalize('NFKC').replace(/\s/g, ''), v = materialKey_(vendor).replace(/株式会社|有限会社|\([株有]\)/g, '');
-  return /^[\w\-]{2,20}$/.test(c) && v ? v.slice(0, 40) + ':' + c : '';
+/** 書類の商品を見分ける目印。商品コードがあればコード、なければ商品名（問屋ごと）。「A商事株式会社」「01234」→「c:a商事:01234」 */
+function linkKey_(vendor, code, name) {
+  const c = String(code || '').normalize('NFKC').replace(/\s/g, ''), v = materialKey_(vendor).replace(/株式会社|有限会社|\([株有]\)/g, '').slice(0, 40);
+  return /^[\w\-]{2,20}$/.test(c) && v ? 'c:' + v + ':' + c : 'n:' + v + ':' + materialKey_(name).slice(0, 80);
+}
+
+/** 前回の登録があれば、その材料を予想にする。前回「要確認」だったものは、間違っていたかもしれないので今回も確かめてもらう */
+function withPrev_(rows, mats) {
+  const links = {};
+  readAll_('priceLinks').forEach(r => { if (r.key) links[String(r.key)] = r; });
+  rows.forEach(o => {
+    const l = links[o.key], m = l && mats.find(x => x.id === String(l.matId));
+    delete o.prev;
+    if (!m) return;
+    if (o.matId !== m.id) o.near = [o.matId].concat(o.near || []).filter(id => id && id !== m.id).slice(0, 3);
+    o.prev = { matId: m.id, name: m.name, at: ymd_(l.at) };
+    o.matId = m.id;
+    o.sure = !(l.ask === true || String(l.ask).toUpperCase() === 'TRUE');
+  });
+  return rows;
+}
+
+function saveLinks_(list, actor) {
+  if (!list.length) return;
+  const sh = sheet_('priceLinks'), rows = readAll_('priceLinks');
+  list.forEach(x => {
+    const rec = { key: x.key, matId: x.matId, docName: safeCell_(x.docName), ask: x.ask, at: today_(), by: actor.name }, row = rowFrom_('priceLinks', rec);
+    const i = rows.findIndex(r => String(r.key) === x.key);
+    if (i >= 0) { rows[i] = rec; sh.getRange(i + 2, 1, 1, row.length).setValues([row]); }
+    else { rows.push(rec); sh.appendRow(row); }
+  });
 }
 
 /** 似た名前でも別の材料になりやすい言葉。片方にだけあれば、人に確かめてもらう */
@@ -290,8 +317,6 @@ function sameKind_(a, b) { const x = materialKey_(a), y = materialKey_(b); retur
 function guessMaterial_(row, vendor, mats) {
   const clean = s => materialKey_(s).replace(/[（(\[［].*?[)）\]］]/g, '').replace(/\d+(\.\d+)?(kg|g|ml|l)(x\d+)?/g, '').replace(/[・\-ー－_\/]/g, '');
   const grams = s => { const o = []; for (let i = 0; i < s.length - 1; i++) o.push(s.slice(i, i + 2)); return o.length ? o : [s]; };
-  const same = row.code && mats.find(m => m.code === row.code);
-  if (same) return { id: same.id, sure: true };
   const a = clean(row.name);
   if (!a) return { id: '', sure: false, near: [] };
   const scored = mats.map(m => {
@@ -312,8 +337,8 @@ function guessMaterial_(row, vendor, mats) {
 }
 
 /**
- * 画面で確かめた変更をまとめて書く。changes: [{ id, price, pack, date, code, oldPrice, oldPack }]
- * 一覧にない材料は [{ isNew: true, material: { name, cat, maker, vendor, unit }, price, pack, date, code, old }] で新しく登録する
+ * 画面で確かめた変更をまとめて書く。changes: [{ id, price, pack, date, oldPrice, oldPack, key, docName, ask }]（key から後ろは priceLinks に残す）
+ * 一覧にない材料は [{ isNew: true, material: { name, cat, maker, vendor, unit }, price, pack, date, old, … }] で新しく登録する
  * date が明日以降なら予約にして、その日が来てから切り替える
  */
 function applyPrices_(changes, actor) {
@@ -331,7 +356,7 @@ function applyPrices_(changes, actor) {
       if (!(CostCore.num(c.price) > 0) || !(CostCore.num(c.pack) > 0)) throw new Error('「' + o.name + '」の金額と入数を入れてください');
       if (names[k]) throw new Error('「' + o.name + '」は、もう材料一覧にあります。「材料を選ぶ」から選ぶか、名前を変えてください');
       names[k] = 1;
-      Object.assign(o, { id: 'm' + Utilities.getUuid().slice(0, 8), code: cleanCode_(c.code), updatedAt: new Date().toISOString(), updatedBy: actor.name });
+      Object.assign(o, { id: 'm' + Utilities.getUuid().slice(0, 8), updatedAt: new Date().toISOString(), updatedBy: actor.name });
       // まだ始まっていない値段なら、それまでは書類にある今までの値段で計算する
       if (date > today && old > 0) Object.assign(o, { price: old, nextPrice: CostCore.num(c.price), nextPack: CostCore.num(c.pack), nextDate: date, nextBy: actor.name });
       o.note = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm') + ' 新しく登録 ' + Number(o.price).toLocaleString('ja-JP') + '円/' + Number(o.pack).toLocaleString('ja-JP') + o.unit + '（お知らせ・' + actor.name + '）';
@@ -342,11 +367,10 @@ function applyPrices_(changes, actor) {
       if (i < 0) throw new Error('材料が見つかりません（ほかの人が削除したかもしれません）');
       if (!(price > 0) || !(pack > 0)) throw new Error('「' + rows[i].name + '」の金額か入数が正しくありません');
       if (CostCore.num(rows[i].price) !== CostCore.num(c.oldPrice) || CostCore.num(rows[i].pack) !== CostCore.num(c.oldPack)) throw new Error('「' + rows[i].name + '」は、ほかの人が先に変えました。もう一度読み取ってください');
-      return { i: i, price: price, pack: pack, date: ymd_(c.date), code: cleanCode_(c.code) };
+      return { i: i, price: price, pack: pack, date: ymd_(c.date) };
     });
     jobs.forEach(j => {
       const r = rows[j.i];
-      if (j.code) r.code = j.code;
       if (j.date > today) { Object.assign(r, { nextPrice: j.price, nextPack: j.pack, nextDate: j.date, nextBy: actor.name }); reserved++; }
       else {
         r.note = addHistory_(r.note, r, { price: j.price, pack: j.pack }, 'お知らせ' + (j.date ? '・' + j.date.replace(/-/g, '/') + 'から' : ''), actor.name);
@@ -357,11 +381,11 @@ function applyPrices_(changes, actor) {
       sh.getRange(j.i + 2, 1, 1, row.length).setValues([row]);
     });
     adds.forEach(o => { sh.appendRow(rowFrom_('materials', o)); added++; });
+    const news = changes.filter(c => c.isNew);
+    saveLinks_(changes.filter(c => /^[cn]:/.test(String(c.key || '')) && String(c.key).length < 160).map(c => ({ key: String(c.key), matId: c.isNew ? adds[news.indexOf(c)].id : String(c.id), docName: c.docName, ask: c.ask === true })), actor);
     return { done: done, reserved: reserved, added: added };
   });
 }
-
-function cleanCode_(c) { return /^[^:=+@\-][^:]{0,39}:[\w\-]{2,20}$/.test(String(c || '')) ? String(c) : ''; }
 
 /** 予約した日が来ていたら、新しい仕入れ値に切り替える（材料一覧を読むたびに確かめる） */
 function applyDuePrices_() {

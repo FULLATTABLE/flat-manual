@@ -104,13 +104,12 @@ gas.ai(() => { throw new Error('AIの返事を読み取れませんでした'); 
 
 // 見積書の形（商品コード・今までの単価・行ごとの日付）：新規登録と、次からのコードでの見分け
 gas.ai(() => ({ vendor: 'B物産株式会社', taxIncluded: false, rows: [{ code: '00123', name: 'くりペースト', maker: 'Mメーカー', pack: 1000, unit: 'g', old: 900, price: 960, date: '2027-02-01' }, { code: '00456', name: '丸い缶', pack: null, unit: 'g', old: 100, price: 110 }] }));
-const q1 = ok('readPrices', { files: ['data:application/pdf;base64,AAAA'] }, E).rows; assert.strictEqual(q1[0].code, 'b物産:00123'); assert.strictEqual(q1[0].matId, ''); assert.strictEqual(q1[0].old, 900); assert.strictEqual(q1[1].pack, null);
-const nw = (name, x) => ({ isNew: true, material: { name, unit: 'g', vendor: 'B物産' }, price: 960, pack: 1000, date: '2027-02-01', code: 'b物産:00123', old: 900, ...x });
+const q1 = ok('readPrices', { files: ['data:application/pdf;base64,AAAA'] }, E).rows; assert.strictEqual(q1[0].key, 'c:b物産:00123'); assert.strictEqual(q1[0].matId, ''); assert.strictEqual(q1[0].old, 900); assert.strictEqual(q1[1].pack, null);
+const nw = (name, x) => ({ isNew: true, material: { name, unit: 'g', vendor: 'B物産' }, price: 960, pack: 1000, date: '2027-02-01', key: 'c:b物産:00123', docName: 'くりペースト', ask: false, old: 900, ...x });
 ng(/入数/, 'applyPrices', { changes: [nw('くり', { pack: '' })] }); ng(/もう材料一覧に/, 'applyPrices', { changes: [nw('ハム')] }); ng(/もう材料一覧に/, 'applyPrices', { changes: [nw('くり'), nw('くり')] });
-const before = mats().length; assert.deepStrictEqual(ok('applyPrices', { changes: [nw('くり'), nw('まめ', { code: '', date: '' })] }, E), { done: 0, reserved: 0, added: 2 }); assert.strictEqual(mats().length, before + 2);
+const before = mats().length; assert.deepStrictEqual(ok('applyPrices', { changes: [nw('くり'), nw('まめ', { key: '', date: '' })] }, E), { done: 0, reserved: 0, added: 2 }); assert.strictEqual(mats().length, before + 2);
 assert.strictEqual(m1('くり').price, 900); assert.strictEqual(m1('くり').nextPrice, 960); assert(/新しく登録 900円\/1,000g/.test(m1('くり').note)); assert.strictEqual(m1('まめ').price, 960); assert.strictEqual(m1('まめ').nextDate, '');
 const q2 = ok('readPrices', { text: 'x' }, E).rows; assert.strictEqual(q2[0].matId, m1('くり').id, 'コードで見分ける'); assert(q2[0].sure);
-ok('saveMaterial', { material: { ...m1('くり'), maker: 'x' } }, E); assert.strictEqual(m1('くり').code, 'b物産:00123', '手で直してもコードは残る');
 now = Date.parse('2027-02-01T00:00:00Z'); assert.strictEqual(m1('くり').price, 960); assert(/900円\/1,000g→960円/.test(m1('くり').note));
 assert(FMC.propose({ old: 2400, price: 2800, pack: 1000, unit: 'g', perKg: null }, { price: 1900, pack: 1000, unit: 'g' }).why.includes('違います'));
 
@@ -119,6 +118,12 @@ ok('importMaterials', { materials: [{ name: '冷凍いちご', vendor: 'B物産'
 gas.ai(() => ({ vendor: 'B物産', rows: [{ name: 'いちご', pack: 1000, unit: 'g', price: 800 }, { name: '冷凍いちご 1kg', pack: 1000, unit: 'g', price: 800 }] }));
 const q3 = ok('readPrices', { text: 'x' }, E).rows; assert.strictEqual(q3[0].sure, false); assert([q3[0].matId].concat(q3[0].near).includes(m1('生いちご').id)); assert([q3[0].matId].concat(q3[0].near).includes(m1('冷凍いちご').id));
 assert.strictEqual(q3[1].matId, m1('冷凍いちご').id); assert(q3[1].sure);
+// 要確認だったものは、前回の選び方を予想にして、次回も要確認にする。選び直したら新しい方を覚える
+const pick = (n, key) => ok('applyPrices', { changes: [{ ...ch(n, 800), key, docName: '=いちご', ask: true }] }, E);
+pick('冷凍いちご', q3[0].key); let q4 = ok('readPrices', { text: 'x' }, E).rows[0];
+assert.strictEqual(q4.prev.name, '冷凍いちご'); assert.strictEqual(q4.matId, m1('冷凍いちご').id); assert.strictEqual(q4.sure, false, '次回も要確認');
+pick('生いちご', q3[0].key); q4 = ok('readPrices', { text: 'x' }, E).rows[0]; assert.strictEqual(q4.prev.name, '生いちご'); assert.strictEqual(q4.sure, false); assert(q4.near.includes(m1('冷凍いちご').id));
+assert.strictEqual(sheets.priceLinks.filter(r => r[0] === q3[0].key).length, 1); assert(!sheets.priceLinks.some(r => /^=/.test(r[2])));
 
 ['readPrices', 'applyPrices', 'cancelNextPrice', 'closePriceInbox'].forEach(a => ng(/だけが使えます/, a, { text: 'x', changes: [] }, S));
 console.log('OK');

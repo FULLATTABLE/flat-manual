@@ -303,3 +303,7 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 .price-in label:has([data-k=name]) { grid-column: 1 / -1; }
 .price-row .kind.check { background: var(--ng); color: #fff; }
 .price-row .warn { font-weight: 700; }
+.ask-again { width: min(420px, calc(100vw - 32px)); border: 0; border-radius: 16px; padding: 18px; background: var(--card); color: var(--ink); }
+.ask-again::backdrop { background: rgba(0,0,0,.45); }
+.ask-again h2 { color: var(--ng); margin-top: 0; }
+.ask-again button { display: block; width: 100%; margin-top: 8px; }
