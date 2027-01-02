@@ -286,3 +286,6 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 .price-row [data-info] { font-size: 14px; margin-top: 6px; }
 .price-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 8px; font-size: 13px; color: var(--sub); }
 .price-in input { width: 100%; min-width: 0; font-size: 16px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font-family: inherit; }
+.paste-steps { margin: 0 0 12px; padding-left: 1.4em; }
+.paste-steps li { margin-bottom: 14px; }
+.paste-steps button, .paste-steps textarea { display: block; width: 100%; margin-top: 8px; }

@@ -102,7 +102,7 @@ function materialsList_(actor) {
     let result = null; try { result = JSON.parse(r.result); } catch (e) {}
     return { id: String(r.id), at: r.at instanceof Date ? r.at.toISOString() : String(r.at), from: String(r.from), subject: String(r.subject), result: r.status === 'new' ? result : null };
   });
-  return { items: items, recipes: recipes, inbox: inbox };
+  return { items: items, recipes: recipes, inbox: inbox, aiRead: priceReadOk_(), askText: pricePrompt_() + '\nJSONは、コピーしやすいようにコードブロックに入れてください。' };
 }
 
 const materialKey_ = s => String(s || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
@@ -237,6 +237,7 @@ const PRICE_PROMPT = [
 
 /** 書類の写真（data URL）か文面を読む。書き換えはせず、候補だけを返す */
 function readPrices_(req) {
+  if (req.paste !== undefined) return pastedPrices_(req.paste);
   const images = (req.images || []).slice(0, 5);
   const text = String(req.text || '').trim().slice(0, 20000);
   requirePriceRead_();
@@ -247,15 +248,26 @@ function readPrices_(req) {
     return { inlineData: { mimeType: m[1], data: m[2] } };
   }), text);
 }
+/** 無料の使い方：ふだんのClaudeなどに読ませた返事を、そのまま貼ってもらう。ここではAIを使わない */
+function pastedPrices_(text) {
+  text = String(text || '').trim().slice(0, 100000);
+  if (!text) throw new Error('Claudeの返事を貼り付けてください');
+  let out = null;
+  try { out = parseJsonLoose_(text); } catch (e) {}
+  if (!out || typeof out !== 'object' || !Array.isArray(Array.isArray(out) ? out : out.rows)) throw new Error('貼り付けた内容を読めませんでした。お願い文をコピーしてClaudeに送り、返ってきた { から } までを全部コピーしてください');
+  return priceRows_(out);
+}
 /** 無料枠のGeminiは送った内容が製品改善に使われることがある。仕入れ値は社外秘なので、有料枠にしたと確かめてから使えるようにする */
 function requirePriceRead_() {
-  if (prop_('PRICE_READ_OK') !== 'yes') throw new Error('書類の読み取りはまだ使えません。Geminiを有料枠にしてから、管理者がスクリプト プロパティ PRICE_READ_OK に yes を入れてください');
+  if (!priceReadOk_()) throw new Error('書類の読み取りはまだ使えません。Geminiを有料枠にしてから、管理者がスクリプト プロパティ PRICE_READ_OK に yes を入れてください');
 }
 function askPrices_(files, text) {
   const parts = [{ text: pricePrompt_() }].concat(files);
   if (text) parts.push({ text: 'お知らせの文面：\n' + text });
   return priceRows_(callGemini_(parts, '価格の読み取り', 'MEDIA_RESOLUTION_HIGH'));
 }
+/** アプリの中でAIに読ませてよいか（有料の設定にしたときだけ） */
+function priceReadOk_() { return prop_('PRICE_READ_OK') === 'yes'; }
 function pricePrompt_() { return PRICE_PROMPT + '\n今日は ' + today_() + ' です。'; }
 
 /** AIの返事を決まった形にそろえ、材料一覧のどれにあたるかの見当を付ける */

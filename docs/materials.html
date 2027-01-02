@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="FLAT管理">
 <meta name="theme-color" content="#0098d6">
 <title>材料と仕入れ値 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20261229b">
+<link rel="stylesheet" href="style.css?v=20270102a">
 </head>
 <body>
 <header class="bar">
@@ -58,6 +58,15 @@
 
     <div class="card hidden" id="readBox">
       <h2>仕入れ値の変更を読み取る</h2>
+      <div id="pasteIn">
+        <ol class="paste-steps">
+          <li>お願い文をコピーします。<button class="primary" id="askCopy">お願い文をコピー</button></li>
+          <li>Claudeのアプリを開き、書類の写真を付けて、お願い文を貼って送ります。メールなら、写真の代わりに本文を貼ります。</li>
+          <li>返事を全部コピーして、ここに貼ります。<textarea id="pasteText" aria-label="Claudeの返事" placeholder="Claudeの返事をそのまま貼り付け"></textarea></li>
+        </ol>
+        <div class="row"><button class="primary grow" id="pasteGo">内容を確かめる</button><button id="pasteCancel">やめる</button></div>
+        <details style="margin-top:12px"><summary class="muted">コピーできないとき</summary><textarea id="askText" readonly aria-label="お願い文"></textarea></details>
+      </div>
       <div id="readIn">
         <label class="field"><span>書類の写真（5枚まで）</span><input type="file" id="readFiles" accept="image/*" multiple></label>
         <label class="field"><span>または、お知らせの文面を貼り付け</span><textarea id="readText" placeholder="メールやLINEの文面をそのまま"></textarea></label>
@@ -94,18 +103,18 @@
 <script src="config.js?v=20261218b"></script>
 <script src="common.js?v=20261218b"></script>
 <script src="admin.js?v=20261218b"></script>
-<script src="cost.js?v=20261229b"></script>
+<script src="cost.js?v=20270102a"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
   const F = ['name', 'cat', 'pack', 'unit', 'price', 'altName', 'altQty', 'maker', 'vendor', 'note'];
   const NONE = '仕入れ値なし';
-  let items = [], inbox = [], editing = '';
+  let items = [], inbox = [], editing = '', aiRead = false;
 
   FMA.requireLogin(load);
 
   async function load() {
-    try { const d = await FMA.adminApi('materials'); items = d.items; inbox = d.inbox || []; }
+    try { const d = await FMA.adminApi('materials'); items = d.items; inbox = d.inbox || []; aiRead = !!d.aiRead; $('askText').value = d.askText || ''; }
     catch (e) { $('list').innerHTML = '<p class="muted">読み込めませんでした</p>'; FM.toast(e.message, true); return; }
     drawCats(); draw(); drawInbox();
   }
@@ -181,10 +190,24 @@
   });
   function readShow(on, out) {
     $('readBox').classList.toggle('hidden', !on); $('listBox').classList.toggle('hidden', on);
-    $('readIn').classList.toggle('hidden', !!out); $('readOut').classList.toggle('hidden', !out); window.scrollTo(0, 0);
+    $('readIn').classList.toggle('hidden', !!out || !aiRead); $('pasteIn').classList.toggle('hidden', !!out || aiRead); $('readOut').classList.toggle('hidden', !out); window.scrollTo(0, 0);
   }
   $('readOpen').onclick = () => readShow(true);
-  $('readCancel').onclick = () => readShow(false);
+  $('readCancel').onclick = $('pasteCancel').onclick = () => readShow(false);
+  $('askCopy').onclick = async () => {
+    const t = $('askText'); let done = false;
+    try { await navigator.clipboard.writeText(t.value); done = true; }
+    catch (e) { const d = t.parentNode, was = d.open; d.open = true; t.focus(); t.select(); try { done = document.execCommand('copy'); } catch (e2) {} if (done) d.open = was; }
+    FM.toast(done ? 'コピーしました。Claudeに、書類の写真と一緒に送ってください' : 'コピーできませんでした。下のお願い文を長押ししてコピーしてください', !done);
+  };
+  $('pasteGo').onclick = async () => {
+    const paste = $('pasteText').value.trim();
+    if (!paste) { FM.toast('Claudeの返事を貼り付けてください', true); return; }
+    $('pasteGo').disabled = true;
+    try { showResult(await FMA.adminApi('readPrices', { paste }), ''); $('pasteText').value = ''; }
+    catch (e) { FM.toast(e.message, true); }
+    $('pasteGo').disabled = false;
+  };
   $('readBack').onclick = () => { if (!rows.length || window.confirm('読み取った内容を捨てます。よろしいですか？')) readShow(false); };
   $('readGo').onclick = async () => {
     const files = Array.from($('readFiles').files).slice(0, 5), text = $('readText').value.trim();

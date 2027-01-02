@@ -65,7 +65,13 @@ const after = ok('getDraft', { id: item }); assert.strictEqual(after.ingredients
 // 仕入れ値の変更：読み取り → 確認 → 入れ替え
 let now = Date.parse('2026-12-29T03:00:00Z'); gasMock.now = () => now; // 日本時間 12:00
 const mats = () => ok('materials').items, m1 = n => mats().find(x => x.name === n);
-ng(/有料枠/, 'readPrices', { text: 'a' }); props.PRICE_READ_OK = 'yes';
+ng(/有料枠/, 'readPrices', { text: 'a' });
+// 無料の形：Claudeの返事を貼る。有料の設定もAIもいらない
+assert.strictEqual(ok('materials', {}, E).aiRead, false); assert(/今日は/.test(ok('materials', {}, E).askText));
+const ps = ok('readPrices', { paste: '読み取りました。\n```json\n{"vendor":"","taxIncluded":false,"rows":[{"name":"ハム","pack":500,"unit":"g","price":1100}]}\n```\n以上です。' }, E);
+assert.strictEqual(ps.rows[0].matId, m1('ハム').id); assert.strictEqual(ps.rows[0].price, 1100); assert.strictEqual(m1('ハム').price, 1000);
+['すみません、読めません', '{"a":1}', '{"rows":', '[1'].forEach(t => ng(/読めませんでした/, 'readPrices', { paste: t })); ng(/貼り付けて/, 'readPrices', { paste: ' ' }); ng(/だけが使えます/, 'readPrices', { paste: '{"rows":[]}' }, S);
+ props.PRICE_READ_OK = 'yes';
 ng(/写真を選ぶか/, 'readPrices', {});
 ok('importMaterials', { materials: [{ name: 'ゆきの粉', vendor: 'A商店', unit: 'g', pack: 25000, price: 5000 }, { name: 'ゆきの粉 全粒粉', vendor: 'A商店', unit: 'g', pack: 25000, price: 6000 }] });
 let sent; gas.ai(p => { sent = p; return { vendor: 'A商店', date: '2027/1/1', taxIncluded: false, rows: [
