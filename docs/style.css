@@ -286,6 +286,17 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 .price-row [data-info] { font-size: 14px; margin-top: 6px; }
 .price-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 8px; font-size: 13px; color: var(--sub); }
 .price-in input { width: 100%; min-width: 0; font-size: 16px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font-family: inherit; }
-.paste-steps { margin: 0 0 12px; padding-left: 1.4em; }
-.paste-steps li { margin-bottom: 14px; }
-.paste-steps button, .paste-steps textarea { display: block; width: 100%; margin-top: 8px; }
+.price-row .kind { margin-left: auto; flex: none; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); }
+.price-row .kind.new { background: var(--accent); color: #fff; }
+.price-row .pick-row { margin-top: 8px; flex-wrap: wrap; }
+.price-row .pick-row button { text-align: left; }
+.price-in select { width: auto; flex: none; padding: 8px 4px; }
+.shot-btns { display: grid; gap: 8px; margin-bottom: 10px; }
+.shot-btns .btn { display: block; text-align: center; padding: 14px; border: 1px solid var(--line); border-radius: 10px; font-weight: 700; cursor: pointer; }
+.shot-btns .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.shot-btns input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.shot-btns .btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shots { display: flex; flex-wrap: wrap; gap: 8px; }
+.shots button { position: relative; width: 84px; height: 84px; padding: 0; overflow: hidden; }
+.shots img { width: 100%; height: 100%; object-fit: cover; }
+.shots b { position: absolute; top: 2px; right: 2px; width: 22px; line-height: 22px; border-radius: 50%; background: #0009; color: #fff; }

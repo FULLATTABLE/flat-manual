@@ -39,7 +39,7 @@ const SHEETS = {
   steps: ['manualId', 'idx', 'start'].concat(flatLang_(['title', 'desc'])).concat(['image']),
   ingredients: ['manualId', 'idx', 'grp', 'name', 'amount', 'unit', 'note', 'matId'],
   materials: ['id', 'name', 'cat', 'maker', 'vendor', 'unit', 'pack', 'price', 'altName', 'altQty', 'note', 'updatedAt', 'updatedBy',
-    'nextPrice', 'nextPack', 'nextDate', 'nextBy'],
+    'nextPrice', 'nextPack', 'nextDate', 'nextBy', 'code'],
   priceInbox: ['id', 'at', 'from', 'subject', 'result', 'status', 'by'], // メールで届いた価格変更（確認待ち）。上の materials とともに 仕入れ値（社外秘）
   subs: ['manualId', 'idx', 'start', 'end'].concat(LANGS.map(l => 'text_' + l)),
   quiz: ['manualId', 'idx', 'question', 'choices', 'answer'],

@@ -65,25 +65,18 @@ const after = ok('getDraft', { id: item }); assert.strictEqual(after.ingredients
 // 仕入れ値の変更：読み取り → 確認 → 入れ替え
 let now = Date.parse('2026-12-29T03:00:00Z'); gasMock.now = () => now; // 日本時間 12:00
 const mats = () => ok('materials').items, m1 = n => mats().find(x => x.name === n);
-ng(/有料枠/, 'readPrices', { text: 'a' });
-// 無料の形：Claudeの返事を貼る。有料の設定もAIもいらない
-assert.strictEqual(ok('materials', {}, E).aiRead, false); assert(/今日は/.test(ok('materials', {}, E).askText));
-const ps = ok('readPrices', { paste: '読み取りました。\n```json\n{"vendor":"","taxIncluded":false,"rows":[{"name":"ハム","pack":500,"unit":"g","price":1100}]}\n```\n以上です。' }, E);
-assert.strictEqual(ps.rows[0].matId, m1('ハム').id); assert.strictEqual(ps.rows[0].price, 1100); assert.strictEqual(m1('ハム').price, 1000);
-['すみません、読めません', '{"a":1}', '{"rows":', '[1'].forEach(t => ng(/読めませんでした/, 'readPrices', { paste: t })); ng(/貼り付けて/, 'readPrices', { paste: ' ' }); ng(/だけが使えます/, 'readPrices', { paste: '{"rows":[]}' }, S);
- props.PRICE_READ_OK = 'yes';
-ng(/写真を選ぶか/, 'readPrices', {});
+ng(/書類を撮るか/, 'readPrices', {}); ng(/読めません/, 'readPrices', { files: ['data:text/html;base64,AAAA'] });
 ok('importMaterials', { materials: [{ name: 'ゆきの粉', vendor: 'A商店', unit: 'g', pack: 25000, price: 5000 }, { name: 'ゆきの粉 全粒粉', vendor: 'A商店', unit: 'g', pack: 25000, price: 6000 }] });
 let sent; gas.ai(p => { sent = p; return { vendor: 'A商店', date: '2027/1/1', taxIncluded: false, rows: [
   { name: 'ゆきの粉 25kg', pack: '25000', unit: 'g', price: '5,250' }, { name: 'ハム', pct: '+10' }, { name: '見たことのない品', price: 10 }, { name: '小麦粉', perKg: 220, date: '2026-12-01' }] }; });
-const rd = ok('readPrices', { images: ['data:image/jpeg;base64,AAAA'] }, E);
+const rd = ok('readPrices', { files: ['data:image/jpeg;base64,AAAA'] }, E);
 assert.strictEqual(sent[1].inlineData.data, 'AAAA'); assert(/2026-12-29/.test(sent[0].text));
 assert.strictEqual(rd.rows[0].matId, m1('ゆきの粉').id); assert(rd.rows[0].sure); assert.strictEqual(rd.rows[0].date, '2027-01-01');
 assert.strictEqual(rd.rows[2].matId, ''); assert.strictEqual(m1('ゆきの粉').price, 5000, '読み取っただけでは変わらない');
 const FMC = new Function('window', read('docs/cost.js') + ';return window.FMC')({});
 assert.strictEqual(FMC.propose(rd.rows[1], m1('ハム')).price, 1100); assert.strictEqual(FMC.propose(rd.rows[3], m1('小麦粉')).price, 2200);
 const ch = (n, price, date) => { const m = m1(n); return { id: m.id, price, pack: m.pack, date, oldPrice: m.price, oldPack: m.pack }; };
-assert.deepStrictEqual(ok('applyPrices', { changes: [ch('小麦粉', 2200, '2026-12-01'), ch('ゆきの粉', 5250, '2027-01-01')] }, E), { done: 1, reserved: 1 });
+assert.deepStrictEqual(ok('applyPrices', { changes: [ch('小麦粉', 2200, '2026-12-01'), ch('ゆきの粉', 5250, '2027-01-01')] }, E), { done: 1, reserved: 1, added: 0 });
 assert(m1('小麦粉').note.endsWith('2026/12/29 12:00 2,000円/10,000g→2,200円/10,000g（お知らせ・2026/12/01から・editor1）'), m1('小麦粉').note);
 assert.strictEqual(m1('ゆきの粉').price, 5000); assert.strictEqual(m1('ゆきの粉').nextDate, '2027-01-01');
 now = Date.parse('2026-12-31T14:59:00Z'); assert.strictEqual(m1('ゆきの粉').price, 5000);
@@ -108,6 +101,18 @@ ok('applyPrices', { inboxId: 'x1', changes: [ch('ハム', 1400)] }, E); assert.s
 box = [mk('x2', '休業のお知らせ', 'text/plain')]; gas.ai(() => ({ rows: [] })); gas.mail(); assert.strictEqual(ok('materials').inbox.length, 0); assert.strictEqual(pushed, 1);
 box = [mk('x3', '改定', 'text/plain')]; gas.ai(() => { throw new Error('Geminiの無料枠の回数上限に達しました'); }); gas.mail(); assert.strictEqual(ok('materials').inbox.length, 0);
 gas.ai(() => { throw new Error('AIの返事を読み取れませんでした'); }); gas.mail(); assert.strictEqual(ok('materials').inbox[0].result, null); ok('closePriceInbox', { id: 'x3' }); assert.strictEqual(ok('materials').inbox.length, 0);
+
+// 見積書の形（商品コード・今までの単価・行ごとの日付）：新規登録と、次からのコードでの見分け
+gas.ai(() => ({ vendor: 'B物産株式会社', taxIncluded: false, rows: [{ code: '00123', name: 'くりペースト', maker: 'Mメーカー', pack: 1000, unit: 'g', old: 900, price: 960, date: '2027-02-01' }, { code: '00456', name: '丸い缶', pack: null, unit: 'g', old: 100, price: 110 }] }));
+const q1 = ok('readPrices', { files: ['data:application/pdf;base64,AAAA'] }, E).rows; assert.strictEqual(q1[0].code, 'b物産:00123'); assert.strictEqual(q1[0].matId, ''); assert.strictEqual(q1[0].old, 900); assert.strictEqual(q1[1].pack, null);
+const nw = (name, x) => ({ isNew: true, material: { name, unit: 'g', vendor: 'B物産' }, price: 960, pack: 1000, date: '2027-02-01', code: 'b物産:00123', old: 900, ...x });
+ng(/入数/, 'applyPrices', { changes: [nw('くり', { pack: '' })] }); ng(/もう材料一覧に/, 'applyPrices', { changes: [nw('ハム')] }); ng(/もう材料一覧に/, 'applyPrices', { changes: [nw('くり'), nw('くり')] });
+const before = mats().length; assert.deepStrictEqual(ok('applyPrices', { changes: [nw('くり'), nw('まめ', { code: '', date: '' })] }, E), { done: 0, reserved: 0, added: 2 }); assert.strictEqual(mats().length, before + 2);
+assert.strictEqual(m1('くり').price, 900); assert.strictEqual(m1('くり').nextPrice, 960); assert(/新しく登録 900円\/1,000g/.test(m1('くり').note)); assert.strictEqual(m1('まめ').price, 960); assert.strictEqual(m1('まめ').nextDate, '');
+const q2 = ok('readPrices', { text: 'x' }, E).rows; assert.strictEqual(q2[0].matId, m1('くり').id, 'コードで見分ける'); assert(q2[0].sure);
+ok('saveMaterial', { material: { ...m1('くり'), maker: 'x' } }, E); assert.strictEqual(m1('くり').code, 'b物産:00123', '手で直してもコードは残る');
+now = Date.parse('2027-02-01T00:00:00Z'); assert.strictEqual(m1('くり').price, 960); assert(/900円\/1,000g→960円/.test(m1('くり').note));
+assert(FMC.propose({ old: 2400, price: 2800, pack: 1000, unit: 'g', perKg: null }, { price: 1900, pack: 1000, unit: 'g' }).why.includes('違います'));
 
 ['readPrices', 'applyPrices', 'cancelNextPrice', 'closePriceInbox'].forEach(a => ng(/だけが使えます/, a, { text: 'x', changes: [] }, S));
 console.log('OK');
