@@ -307,3 +307,4 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 .ask-again::backdrop { background: rgba(0,0,0,.45); }
 .ask-again h2 { color: var(--ng); margin-top: 0; }
 .ask-again button { display: block; width: 100%; margin-top: 8px; }
+.price-in [data-bundle] { grid-column: 1 / -1; justify-self: start; }

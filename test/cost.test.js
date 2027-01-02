@@ -103,8 +103,8 @@ box = [mk('x3', '改定', 'text/plain')]; gas.ai(() => { throw new Error('Gemini
 gas.ai(() => { throw new Error('AIの返事を読み取れませんでした'); }); gas.mail(); assert.strictEqual(ok('materials').inbox[0].result, null); ok('closePriceInbox', { id: 'x3' }); assert.strictEqual(ok('materials').inbox.length, 0);
 
 // 見積書の形（商品コード・今までの単価・行ごとの日付）：新規登録と、次からのコードでの見分け
-gas.ai(() => ({ vendor: 'B物産株式会社', taxIncluded: false, rows: [{ code: '00123', name: 'くりペースト', maker: 'Mメーカー', pack: 1000, unit: 'g', old: 900, price: 960, date: '2027-02-01' }, { code: '00456', name: '丸い缶', pack: null, unit: 'g', old: 100, price: 110 }] }));
-const q1 = ok('readPrices', { files: ['data:application/pdf;base64,AAAA'] }, E).rows; assert.strictEqual(q1[0].key, 'c:b物産:00123'); assert.strictEqual(q1[0].matId, ''); assert.strictEqual(q1[0].old, 900); assert.strictEqual(q1[1].pack, null);
+gas.ai(() => ({ vendor: 'B物産株式会社', taxIncluded: false, rows: [{ code: '00123', count: 6, name: 'くりペースト', maker: 'Mメーカー', pack: 1000, unit: 'g', old: 900, price: 960, date: '2027-02-01' }, { code: '00456', name: '丸い缶', pack: null, unit: 'g', old: 100, price: 110 }] }));
+const q1 = ok('readPrices', { files: ['data:application/pdf;base64,AAAA'] }, E).rows; assert.strictEqual(q1[0].key, 'c:b物産:00123'); assert.strictEqual(q1[0].count, 6); assert.strictEqual(q1[0].pack, 1000, '入数は掛けない'); assert.strictEqual(q1[0].matId, ''); assert.strictEqual(q1[0].old, 900); assert.strictEqual(q1[1].pack, null);
 const nw = (name, x) => ({ isNew: true, material: { name, unit: 'g', vendor: 'B物産' }, price: 960, pack: 1000, date: '2027-02-01', key: 'c:b物産:00123', docName: 'くりペースト', ask: false, old: 900, ...x });
 ng(/入数/, 'applyPrices', { changes: [nw('くり', { pack: '' })] }); ng(/もう材料一覧に/, 'applyPrices', { changes: [nw('ハム')] }); ng(/もう材料一覧に/, 'applyPrices', { changes: [nw('くり'), nw('くり')] });
 const before = mats().length; assert.deepStrictEqual(ok('applyPrices', { changes: [nw('くり'), nw('まめ', { key: '', date: '' })] }, E), { done: 0, reserved: 0, added: 2 }); assert.strictEqual(mats().length, before + 2);

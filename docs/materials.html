@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="FLAT管理">
 <meta name="theme-color" content="#0098d6">
 <title>材料と仕入れ値 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20270102e">
+<link rel="stylesheet" href="style.css?v=20270102f">
 </head>
 <body>
 <header class="bar">
@@ -99,7 +99,7 @@
 <script src="config.js?v=20261218b"></script>
 <script src="common.js?v=20261218b"></script>
 <script src="admin.js?v=20261218b"></script>
-<script src="cost.js?v=20270102e"></script>
+<script src="cost.js?v=20270102f"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -220,10 +220,10 @@
   };
   function showResult(r, id) {
     inboxId = id; tax = r.taxIncluded;
-    rows = r.rows.map(x => { const o = { src: x, matId: x.matId, on: false, name: x.name, cat: '', ask: false, vendor: vendorName(r.vendor || ''), maker: x.maker, unit: x.unit }; fill(o); o.on = ready(o) && !!mat(o) && x.sure && !o.why && !big(o) && tax !== true && !/もう/.test(rowInfo(o)[0]); o.ask = !!rowInfo(o)[2]; return o; });
+    rows = r.rows.map(x => { const o = { src: x, matId: x.matId, on: false, name: x.name, cat: '', ask: false, vendor: vendorName(r.vendor || ''), maker: x.maker, unit: x.unit }; fill(o); o.on = ready(o) && !!mat(o) && x.sure && !o.why && !big(o) && !bundle(o) && tax !== true && !/もう/.test(rowInfo(o)[0]); o.ask = !!rowInfo(o)[2]; return o; });
     const n = [];
     if (!rows.length) n.push('値段が見つかりませんでした。書類を確かめてください。写真なら、明るく正面から撮り直してみてください。');
-    else n.push('書類と見比べて、違うところは直してください。チェックの付いたものだけ登録します。はっきり分かったものには、もう付いています。赤字の「要確認」は、同じ材料か迷ったものです。');
+    else n.push('書類と見比べて、違うところは直してください。チェックの付いたものだけ登録します。はっきり分かったものには、もう付いています。赤字の「要確認」は、材料や値段の読み方に迷ったものです。');
     if (tax === true) n.push('この書類の金額は税込のようです。材料一覧が税抜なら、税抜に直してください。');
     $('readNote').textContent = n.join(' ');
     drawRows(); readShow(true, true);
@@ -243,7 +243,17 @@
     o.price = p.price === null ? '' : p.price; o.pack = p.pack === null ? '' : p.pack; o.why = p.why; o.date = o.date || o.src.date;
   }
   const changed = o => !!o.src.prev && o.matId !== o.src.prev.matId; // 前回と違う材料にした
+  // 1個分の値段か、何個かまとめた値段か、紛らわしい行（書類の入数が1でない など）
+  const bundle = o => (o.src.count > 1 || o.src.unclear) && CostCore.num(o.price) > 0 && CostCore.num(o.pack) > 0;
+  function bundleText(o) {
+    const m = mat(o), n = o.src.count, q = Number(CostCore.num(o.pack)).toLocaleString('ja-JP') + (m ? m.unit : o.unit), y = Number(CostCore.num(o.price)).toLocaleString('ja-JP');
+    return `${q}で${y}円として登録します。` + (n > 1 ? `書類の入数は${n}なので、1つ分の値段か、${n}つまとめた値段か確かめてください` : '1つ分の値段か、まとめた値段か確かめてください');
+  }
   function rowInfo(o) {
+    const r = rowPrev(o);
+    return bundle(o) && !/^もう|予約が、もう/.test(r[0]) ? [`${r[0].trim()}。${bundleText(o)}`, true, true] : r;
+  }
+  function rowPrev(o) {
     const r = rowState(o), p = o.src.prev;
     if (changed(o)) return [`${r[0].trim()}。前回（${md(p.at)}）は「${p.name}」で登録しています`, true, true];
     return p && r[2] && !o.picked ? [`${r[0].trim()} 前回（${md(p.at)}）も「${p.name}」で登録しました。今回も合っているか確かめてください`, true, true] : r;
@@ -267,6 +277,7 @@
       ${m ? '' : `<div class="price-in">${txt(i, 'name', '材料名', o.name)}${txt(i, 'cat', '分類', o.cat, 'list="catList" placeholder="例：粉"')}${txt(i, 'maker', 'メーカー', o.maker)}${txt(i, 'vendor', '問屋', o.vendor)}</div>`}
       <div class="price-in">${txt(i, 'price', '新しい金額（円）', o.price, 'inputmode="decimal"')}
       <div><label for="pr-pack${i}">入数（${FM.esc(m ? m.unit : 'その金額の量')}）</label><span class="row" style="gap:4px;flex-wrap:nowrap"><input type="text" inputmode="decimal" id="pr-pack${i}" data-k="pack" value="${FM.esc(o.pack)}">${m ? '' : `<select data-k="unit" aria-label="単位">${['g', 'ml', '個', '枚', '本'].concat(['g', 'ml', '個', '枚', '本'].indexOf(o.unit) < 0 ? o.unit : []).map(u => `<option ${u === o.unit ? 'selected' : ''}>${FM.esc(u)}</option>`).join('')}</select>`}</span></div>
+      ${o.src.count > 1 && o.src.pack > 0 ? `<button class="small" data-bundle>${CostCore.num(o.pack) === o.src.pack * o.src.count ? '1つ分の値段に戻す' : `${o.src.count}つまとめた値段にする`}</button>` : ''}
       <label>いつから<input type="date" id="pr-date${i}" data-k="date" value="${FM.esc(o.date)}"></label></div><div data-info></div></div>`; }).join('');
     rows.forEach((o, i) => info(i)); count();
   }
@@ -285,8 +296,9 @@
     info(i); count();
   });
   $('readRows').addEventListener('click', e => {
-    const b = e.target.closest('[data-pick],[data-new],[data-near]'); if (!b) return;
+    const b = e.target.closest('[data-pick],[data-new],[data-near],[data-bundle]'); if (!b) return;
     const o = rows[Number(b.closest('.price-row').dataset.i)];
+    if (b.hasAttribute('data-bundle')) { const all = o.src.pack * o.src.count; o.pack = CostCore.num(o.pack) === all ? o.src.pack : all; return drawRows(); }
     if (b.hasAttribute('data-new')) { o.matId = ''; o.picked = true; fill(o); o.on = false; return drawRows(); }
     if (b.dataset.near) { o.matId = b.dataset.near; o.picked = true; fill(o); o.on = ready(o); return drawRows(); }
     FMC.pick(FMC.book({ items }), '', x => { o.matId = x.id; o.picked = true; fill(o); o.on = ready(o); drawRows(); }, null);

@@ -226,12 +226,14 @@ const PRICE_PROMPT = [
   'パン屋・飲食店の仕入れ先から届いた、価格改定の見積書・お知らせ・納品書です。商品ごとに、新しい仕入れ値を読み取ってください。',
   '次のJSONだけを返してください。',
   '{ "vendor": "問屋（書類を出した会社）の名前", "date": "2027-01-01", "taxIncluded": false,',
-  '  "rows": [ { "code": "01234", "name": "商品名", "maker": "メーカー", "pack": 25000, "unit": "g", "old": 5000, "price": 5200, "perKg": null, "pct": null, "diff": null, "date": "2027-01-15" } ] }',
+  '  "rows": [ { "code": "01234", "name": "商品名", "maker": "メーカー", "pack": 25000, "unit": "g", "count": 1, "unclear": false, "old": 5000, "price": 5200, "perKg": null, "pct": null, "diff": null, "date": "2027-01-15" } ] }',
   '- 表は1行ずつ、行を取り違えないように読む。全部のページ・全部の行を出す。空の行は出さない。',
   '- code は商品コード（商品CD）。先頭の0も残す。無ければ空。',
   '- name は商品名。丸で囲んだ数字（⑥など）、▽などの記号、量の書き込み（25Kなど）は除く。先頭にメーカー名があれば maker に分ける。',
   '- pack は、その値段で買える中身の量。kgはg、Lはmlに直す。25kg→25000。「単価基準」の欄があれば、単価はその量の値段なので、pack は単価基準の量にする（単価基準が1kgで入数が6でも1000。入数を掛けない）。',
   '- 「500g×20袋で1ケースいくら」のように、ケース全体の値段なら pack は全部の量（10000）。「1号缶」のように量が分からなければ null。',
+  '- count は、1ケース・1箱に入っている個数（「入数」の欄の6など）。書いていなければ null。pack には掛けない。',
+  '- unclear は、その値段が1個分か、何個かまとめた分か、書類を見ても紛らわしいとき true。',
   '- old は今までの値段（単価・旧単価）、price は【新しい】値段（新単価・改定後）。値段が1つしか無ければ price に入れ、old は null。',
   '- 1kgあたりの新しい値段しかなければ perKg に、「5%値上げ」のように率だけなら pct に（値下げはマイナス）、「1袋20円値上げ」のように差額だけなら diff に入れ、price は null。',
   '- date は新しい値段が始まる日（適用日付など。YYYY-MM-DD）。商品ごとに違えば rows の date に入れる。見積書を作った日は入れない。書いていなければ空。年が無ければ、今日より後でいちばん近い日。',
@@ -264,7 +266,7 @@ function priceRows_(out) {
   const signed = v => { const n = Number(String(v === null || v === undefined || v === '' ? NaN : v).normalize('NFKC').replace(/[,\s%円¥+]/g, '')); return isFinite(n) ? n : null; };
   const vendor = String(out.vendor || '').slice(0, 60);
   const rows = (Array.isArray(out) ? out : out.rows || []).slice(0, 200).filter(r => r && r.name).map(r => {
-    const o = { key: linkKey_(vendor, r.code, r.name), old: CostCore.num(r.old), name: String(r.name).slice(0, 80), maker: String(r.maker || '').slice(0, 60), pack: CostCore.num(r.pack), unit: CostCore.unit(r.unit) || 'g', price: CostCore.num(r.price),
+    const o = { key: linkKey_(vendor, r.code, r.name), old: CostCore.num(r.old), name: String(r.name).slice(0, 80), maker: String(r.maker || '').slice(0, 60), pack: CostCore.num(r.pack), count: CostCore.num(r.count), unclear: r.unclear === true, unit: CostCore.unit(r.unit) || 'g', price: CostCore.num(r.price),
       perKg: CostCore.num(r.perKg), pct: signed(r.pct), diff: signed(r.diff), date: ymd_(r.date) || ymd_(out.date) };
     const best = guessMaterial_(o, vendor, mats);
     o.matId = best.id; o.sure = best.sure; o.near = best.near || [];
