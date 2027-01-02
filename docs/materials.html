@@ -61,7 +61,7 @@
       <div id="pasteIn">
         <ol class="paste-steps">
           <li>お願い文をコピーします。<button class="primary" id="askCopy">お願い文をコピー</button></li>
-          <li>Claudeのアプリを開き、書類の写真を付けて、お願い文を貼って送ります。メールなら、写真の代わりに本文を貼ります。</li>
+          <li>Claudeのアプリを開き、書類の写真かメールに付いてきたPDFを添えて、お願い文を貼って送ります。</li>
           <li>返事を全部コピーして、ここに貼ります。<textarea id="pasteText" aria-label="Claudeの返事" placeholder="Claudeの返事をそのまま貼り付け"></textarea></li>
         </ol>
         <div class="row"><button class="primary grow" id="pasteGo">内容を確かめる</button><button id="pasteCancel">やめる</button></div>
@@ -198,7 +198,7 @@
     const t = $('askText'); let done = false;
     try { await navigator.clipboard.writeText(t.value); done = true; }
     catch (e) { const d = t.parentNode, was = d.open; d.open = true; t.focus(); t.select(); try { done = document.execCommand('copy'); } catch (e2) {} if (done) d.open = was; }
-    FM.toast(done ? 'コピーしました。Claudeに、書類の写真と一緒に送ってください' : 'コピーできませんでした。下のお願い文を長押ししてコピーしてください', !done);
+    FM.toast(done ? 'コピーしました。Claudeに、写真かPDFと一緒に送ってください' : 'コピーできませんでした。下のお願い文を長押ししてコピーしてください', !done);
   };
   $('pasteGo').onclick = async () => {
     const paste = $('pasteText').value.trim();
@@ -225,7 +225,7 @@
     inboxId = id; tax = r.taxIncluded;
     rows = r.rows.map(x => { const o = { src: x, matId: x.matId, on: false }; fill(o); o.on = ready(o) && x.sure && !o.why && !big(o) && tax !== true; return o; });
     const n = [];
-    if (!rows.length) n.push('値段の変更が見つかりませんでした。写真を明るく、正面から撮り直してみてください。');
+    if (!rows.length) n.push('値段の変更が見つかりませんでした。書類を確かめてください。写真なら、明るく正面から撮り直してみてください。');
     else n.push('書類と見比べて、入れ替えるものにチェックを入れてください。はっきり分かったものには、もう入っています。');
     if (tax === true) n.push('この書類の金額は税込のようです。材料一覧が税抜なら、税抜に直してください。');
     $('readNote').textContent = n.join(' ');
