@@ -301,3 +301,5 @@ body.has-preview main, body.has-savebar main { padding-bottom: 150px; }
 .shots img { width: 100%; height: 100%; object-fit: cover; }
 .shots b { position: absolute; top: 2px; right: 2px; width: 22px; line-height: 22px; border-radius: 50%; background: #0009; color: #fff; }
 .price-in label:has([data-k=name]) { grid-column: 1 / -1; }
+.price-row .kind.check { background: var(--ng); color: #fff; }
+.price-row .warn { font-weight: 700; }

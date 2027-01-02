@@ -115,7 +115,8 @@ var CostCore = {
     const pack = same && r.pack > 0 ? r.pack : oldPack;
     let price = null, why = '';
     // 書類の「今までの値段」が材料一覧と違うときは、別の商品か、前の変更がもれているかもしれない
-    if (r.old > 0 && old > 0 && r.pack > 0 && same && Math.abs(r.old / r.pack / (old / oldPack) - 1) > 0.01) why = `書類の今までの値段（${r.old}円）が材料一覧（${old}円/${oldPack}${m.unit}）と違います。同じ商品か確かめてください`;
+    const now = r.price !== null && pack > 0 && Math.abs(r.price / pack / (old / oldPack) - 1) < 1e-6; // もう新しい値段になっている
+    if (!now && r.old > 0 && old > 0 && r.pack > 0 && same && Math.abs(r.old / r.pack / (old / oldPack) - 1) > 0.01) why = `書類の今までの値段（${r.old}円）が材料一覧（${old}円/${oldPack}${m.unit}）と違います。同じ商品か確かめてください`;
     if (r.price !== null) {
       price = r.price;
       if (r.pack > 0 && !same) why = `書類の単位（${r.unit}）が材料一覧（${m.unit}）と違います。入数を確かめてください`;

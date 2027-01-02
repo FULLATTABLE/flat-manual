@@ -114,5 +114,11 @@ ok('saveMaterial', { material: { ...m1('くり'), maker: 'x' } }, E); assert.str
 now = Date.parse('2027-02-01T00:00:00Z'); assert.strictEqual(m1('くり').price, 960); assert(/900円\/1,000g→960円/.test(m1('くり').note));
 assert(FMC.propose({ old: 2400, price: 2800, pack: 1000, unit: 'g', perKg: null }, { price: 1900, pack: 1000, unit: 'g' }).why.includes('違います'));
 
+// 似ていても別の材料かもしれないもの：候補は出すが、決めつけない
+ok('importMaterials', { materials: [{ name: '冷凍いちご', vendor: 'B物産', unit: 'g', pack: 1000, price: 700 }, { name: '生いちご', vendor: 'C青果', unit: 'g', pack: 1000, price: 1500 }] });
+gas.ai(() => ({ vendor: 'B物産', rows: [{ name: 'いちご', pack: 1000, unit: 'g', price: 800 }, { name: '冷凍いちご 1kg', pack: 1000, unit: 'g', price: 800 }] }));
+const q3 = ok('readPrices', { text: 'x' }, E).rows; assert.strictEqual(q3[0].sure, false); assert([q3[0].matId].concat(q3[0].near).includes(m1('生いちご').id)); assert([q3[0].matId].concat(q3[0].near).includes(m1('冷凍いちご').id));
+assert.strictEqual(q3[1].matId, m1('冷凍いちご').id); assert(q3[1].sure);
+
 ['readPrices', 'applyPrices', 'cancelNextPrice', 'closePriceInbox'].forEach(a => ng(/だけが使えます/, a, { text: 'x', changes: [] }, S));
 console.log('OK');

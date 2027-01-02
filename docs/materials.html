@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="FLAT管理">
 <meta name="theme-color" content="#0098d6">
 <title>材料と仕入れ値 - FLAT マニュアル</title>
-<link rel="stylesheet" href="style.css?v=20270102c">
+<link rel="stylesheet" href="style.css?v=20270102d">
 </head>
 <body>
 <header class="bar">
@@ -99,7 +99,7 @@
 <script src="config.js?v=20261218b"></script>
 <script src="common.js?v=20261218b"></script>
 <script src="admin.js?v=20261218b"></script>
-<script src="cost.js?v=20270102c"></script>
+<script src="cost.js?v=20270102d"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -220,10 +220,10 @@
   };
   function showResult(r, id) {
     inboxId = id; tax = r.taxIncluded;
-    rows = r.rows.map(x => { const o = { src: x, matId: x.matId, on: false, name: x.name, cat: '', vendor: vendorName(r.vendor || ''), maker: x.maker, unit: x.unit }; fill(o); o.on = ready(o) && !!mat(o) && x.sure && !o.why && !big(o) && tax !== true; return o; });
+    rows = r.rows.map(x => { const o = { src: x, matId: x.matId, on: false, name: x.name, cat: '', vendor: vendorName(r.vendor || ''), maker: x.maker, unit: x.unit }; fill(o); o.on = ready(o) && !!mat(o) && x.sure && !o.why && !big(o) && tax !== true && !/もう/.test(rowInfo(o)[0]); return o; });
     const n = [];
     if (!rows.length) n.push('値段が見つかりませんでした。書類を確かめてください。写真なら、明るく正面から撮り直してみてください。');
-    else n.push('書類と見比べて、違うところは直してください。チェックの付いたものだけ登録します。はっきり分かったものには、もう付いています。');
+    else n.push('書類と見比べて、違うところは直してください。チェックの付いたものだけ登録します。はっきり分かったものには、もう付いています。赤字の「要確認」は、同じ材料か迷ったものです。');
     if (tax === true) n.push('この書類の金額は税込のようです。材料一覧が税抜なら、税抜に直してください。');
     $('readNote').textContent = n.join(' ');
     drawRows(); readShow(true, true);
@@ -233,6 +233,7 @@
     const s = v.normalize('NFKC').replace(/株式会社|有限会社|\([株有]\)/g, '').trim();
     return items.map(x => x.vendor).filter(x => x.length > 1 && s.indexOf(x) === 0).sort((a, b) => b.length - a.length)[0] || s;
   }
+  const near = o => (o.src.near || []).map(id => items.find(x => x.id === id)).filter(x => x);
   const mat = o => items.find(x => x.id === o.matId);
   const ready = o => (!!mat(o) || !!o.name.trim()) && CostCore.num(o.price) > 0 && CostCore.num(o.pack) > 0;
   const change = o => { const m = mat(o), a = m && CostCore.num(m.price) / CostCore.num(m.pack), b = CostCore.num(o.price) / CostCore.num(o.pack); return a > 0 && b > 0 ? (b / a - 1) * 100 : null; };
@@ -243,16 +244,20 @@
   }
   function rowInfo(o) {
     const m = mat(o), next = ready(o) ? FMC.perUnit({ price: o.price, pack: o.pack, unit: m ? m.unit : o.unit }) : '';
+    if (!m && near(o).length && !o.picked) return ['似た材料があります。下の候補と同じものなら選び、違うなら新規で登録してください' + (next ? '' : '（1つの量も入れてください）'), true, true];
     if (!m) return next ? [`${next} で新しく登録します`, false] : [CostCore.num(o.price) > 0 && o.name.trim() ? '1つの量（入数）を入れてください' : '名前・金額・入数を入れてください', true];
     if (!next) return [o.why || '金額と入数を入れてください', true];
-    const c = change(o), guess = !o.src.sure && o.matId === o.src.matId && !o.why;
-    return [`${FMC.perUnit(m)} → ${next}` + (c === null ? '' : `（${c >= 0 ? '+' : ''}${c.toFixed(1)}%）`) + (big(o) ? ' 変わり方が大きいので確かめてください' : '') + (o.why ? ' ' + o.why : '') + (guess ? ' 名前が違うので、同じ材料か確かめてください' : ''), big(o) || !!o.why || guess];
+    const c = change(o), guess = !o.src.sure && !o.picked;
+    const same = c !== null && Math.abs(c) < 1e-6, kept = m.nextDate && m.nextDate === o.date && CostCore.num(m.nextPrice) === CostCore.num(o.price) && CostCore.num(m.nextPack) === CostCore.num(o.pack);
+    if (!guess && (same || kept)) return [same ? `もうこの金額になっています（${next}）` : `${next} に切り替わる予約が、もう入っています`, false];
+    return [`${FMC.perUnit(m)} → ${next}` + (c === null ? '' : `（${c >= 0 ? '+' : ''}${c.toFixed(1)}%）`) + (big(o) ? ' 変わり方が大きいので確かめてください' : '') + (o.why ? ' ' + o.why : '') + (guess && !o.why ? ' 似ていますが、別の材料かもしれません。同じものか確かめてください' : ''), big(o) || !!o.why || guess, big(o) || !!o.why || guess];
   }
   function drawRows() {
     const txt = (i, k, label, v, x) => `<label>${label}<input type="text" id="pr-${k}${i}" data-k="${k}" value="${FM.esc(v)}" ${x || ''}></label>`;
     $('readRows').innerHTML = rows.map((o, i) => { const m = mat(o); return `<div class="edit-row price-row" data-i="${i}">
-      <label class="row"><input type="checkbox" id="pr-on${i}" data-k="on"><strong>${FM.esc(o.src.name)}</strong><span class="kind${m ? '' : ' new'}">${m ? '書き換え' : '新規'}</span></label>
+      <label class="row"><input type="checkbox" id="pr-on${i}" data-k="on"><strong>${FM.esc(o.src.name)}</strong><span class="kind"></span></label>
       <div class="row pick-row">${m ? `<button class="small" data-pick>材料：${FM.esc(m.name)}</button><button class="small" data-new>新規にする</button>` : '<button class="small" data-pick>一覧にある材料から選ぶ</button>'}</div>
+      ${o.src.sure || o.picked || !near(o).length ? '' : `<div class="row pick-row"><span class="muted">${m ? 'ほかの候補' : '候補'}</span>${near(o).map(x => `<button class="small" data-near="${FM.esc(x.id)}">${FM.esc(x.name)}</button>`).join('')}</div>`}
       ${m ? '' : `<div class="price-in">${txt(i, 'name', '材料名', o.name)}${txt(i, 'cat', '分類', o.cat, 'list="catList" placeholder="例：粉"')}${txt(i, 'maker', 'メーカー', o.maker)}${txt(i, 'vendor', '問屋', o.vendor)}</div>`}
       <div class="price-in">${txt(i, 'price', '新しい金額（円）', o.price, 'inputmode="decimal"')}
       <div><label for="pr-pack${i}">入数（${FM.esc(m ? m.unit : 'その金額の量')}）</label><span class="row" style="gap:4px;flex-wrap:nowrap"><input type="text" inputmode="decimal" id="pr-pack${i}" data-k="pack" value="${FM.esc(o.pack)}">${m ? '' : `<select data-k="unit" aria-label="単位">${['g', 'ml', '個', '枚', '本'].concat(['g', 'ml', '個', '枚', '本'].indexOf(o.unit) < 0 ? o.unit : []).map(u => `<option ${u === o.unit ? 'selected' : ''}>${FM.esc(u)}</option>`).join('')}</select>`}</span></div>
@@ -261,7 +266,9 @@
   }
   function info(i) {
     const el = $('readRows').children[i], r = rowInfo(rows[i]), box = el.querySelector('[data-info]');
-    box.textContent = r[0]; box.className = r[1] ? 'warn' : '';
+    box.textContent = (r[2] ? '要確認：' : '') + r[0].trim(); box.className = r[1] ? 'warn' : '';
+    const kind = el.querySelector('.kind'), m = mat(rows[i]);
+    kind.textContent = r[2] ? '要確認' : m ? '書き換え' : '新規'; kind.className = 'kind' + (r[2] ? ' check' : m ? '' : ' new');
     const cb = el.querySelector('[data-k=on]'); cb.disabled = !ready(rows[i]); if (cb.disabled) rows[i].on = false; cb.checked = rows[i].on;
   }
   function count() { const on = rows.filter(o => o.on), n = on.filter(o => !mat(o)).length, c = on.length - n; $('applyGo').textContent = on.length ? [c ? `${c}件を書き換え` : '', n ? `${n}件を新規登録` : ''].filter(x => x).join('・') : 'チェックを付けてください'; $('applyGo').disabled = !on.length; }
@@ -272,10 +279,11 @@
     info(i); count();
   });
   $('readRows').addEventListener('click', e => {
-    const b = e.target.closest('[data-pick],[data-new]'); if (!b) return;
+    const b = e.target.closest('[data-pick],[data-new],[data-near]'); if (!b) return;
     const o = rows[Number(b.closest('.price-row').dataset.i)];
-    if (b.hasAttribute('data-new')) { o.matId = ''; fill(o); o.on = false; return drawRows(); }
-    FMC.pick(FMC.book({ items }), '', x => { o.matId = x.id; fill(o); o.on = ready(o); drawRows(); }, null);
+    if (b.hasAttribute('data-new')) { o.matId = ''; o.picked = true; fill(o); o.on = false; return drawRows(); }
+    if (b.dataset.near) { o.matId = b.dataset.near; o.picked = true; fill(o); o.on = ready(o); return drawRows(); }
+    FMC.pick(FMC.book({ items }), '', x => { o.matId = x.id; o.picked = true; fill(o); o.on = ready(o); drawRows(); }, null);
   });
   $('applyGo').onclick = async () => {
     const list = rows.filter(o => o.on);

@@ -267,7 +267,7 @@ function priceRows_(out) {
     const o = { code: codeKey_(vendor, r.code), old: CostCore.num(r.old), name: String(r.name).slice(0, 80), maker: String(r.maker || '').slice(0, 60), pack: CostCore.num(r.pack), unit: CostCore.unit(r.unit) || 'g', price: CostCore.num(r.price),
       perKg: CostCore.num(r.perKg), pct: signed(r.pct), diff: signed(r.diff), date: ymd_(r.date) || ymd_(out.date) };
     const best = guessMaterial_(o, vendor, mats);
-    o.matId = best.id; o.sure = best.sure;
+    o.matId = best.id; o.sure = best.sure; o.near = best.near || [];
     return o;
   });
   return { vendor: vendor, taxIncluded: out.taxIncluded === true ? true : out.taxIncluded === false ? false : null, rows: rows };
@@ -279,14 +279,21 @@ function codeKey_(vendor, code) {
   return /^[\w\-]{2,20}$/.test(c) && v ? v.slice(0, 40) + ':' + c : '';
 }
 
-/** 商品名が似ている材料を1つ選ぶ。sure は、確かめなくても選んでおいてよいくらい似ているとき */
+/** 似た名前でも別の材料になりやすい言葉。片方にだけあれば、人に確かめてもらう */
+const KIND_WORDS = [/冷凍|凍結/, /生(?!クリーム|地|産)/, /乾燥|ドライ/, /加糖/, /無糖/, /有塩/, /無塩|食塩不使用/, /皮付|皮つき/, /皮なし|皮無/, /全粒/, /殺菌/, /低脂肪/, /無脂肪/, /粉末|パウダー/, /ホール/, /スライス/, /卵黄/, /卵白/, /全卵/];
+/** 名前の字が重ならなくても、同じ仲間の材料（全卵と生卵など） */
+const FAMILY_WORDS = [/卵|玉子|たまご|タマゴ/, /バター/, /牛乳|ミルク/, /いちご|イチゴ|苺|ストロベリー/];
+function sameFamily_(a, b) { const x = materialKey_(a), y = materialKey_(b); return FAMILY_WORDS.some(re => re.test(x) && re.test(y)) && [/卵黄/, /卵白/].every(re => re.test(x) === re.test(y)); }
+function sameKind_(a, b) { const x = materialKey_(a), y = materialKey_(b); return KIND_WORDS.every(re => re.test(x) === re.test(y)); }
+
+/** 商品名が似ている材料を1つ選ぶ。near は、ほかに似ている材料（3つまで）。sure は、確かめなくても選んでおいてよいくらい似ているとき */
 function guessMaterial_(row, vendor, mats) {
   const clean = s => materialKey_(s).replace(/[（(\[［].*?[)）\]］]/g, '').replace(/\d+(\.\d+)?(kg|g|ml|l)(x\d+)?/g, '').replace(/[・\-ー－_\/]/g, '');
   const grams = s => { const o = []; for (let i = 0; i < s.length - 1; i++) o.push(s.slice(i, i + 2)); return o.length ? o : [s]; };
   const same = row.code && mats.find(m => m.code === row.code);
   if (same) return { id: same.id, sure: true };
   const a = clean(row.name);
-  if (!a) return { id: '', sure: false };
+  if (!a) return { id: '', sure: false, near: [] };
   const scored = mats.map(m => {
     const b = clean(m.name);
     if (!b) return { m: m, s: 0 };
@@ -299,8 +306,9 @@ function guessMaterial_(row, vendor, mats) {
     return { m: m, s: s };
   }).sort((p, q) => q.s - p.s);
   const top = scored[0], next = scored[1];
-  if (!top || top.s < 0.45) return { id: '', sure: false };
-  return { id: top.m.id, sure: top.s >= 0.75 && (!next || top.s - next.s >= 0.1) };
+  const near = (list, min) => list.filter(x => x.s >= min || sameFamily_(row.name, x.m.name)).slice(0, 3).map(x => x.m.id);
+  if (!top || top.s < 0.45) return { id: '', sure: false, near: near(scored, 0.42) };
+  return { id: top.m.id, sure: top.s >= 0.75 && (!next || top.s - next.s >= 0.1) && sameKind_(row.name, top.m.name), near: near(scored.slice(1), 0.28) };
 }
 
 /**
